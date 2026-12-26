@@ -5,10 +5,14 @@ and click it to open the chat in Claude.
 
 ## Start it
 
-Press **Cmd+Space**, type **Claude Dashboard** and press Return. The dashboard starts and opens in your browser.
-Opening it again just shows the page. It doesn't start by itself when you log in.
+Press **Cmd+Space**, type **Claude Dashboard** and press Return. The dashboard opens in its own narrow window.
+The first time it's a strip down the left side of the screen. After that it opens wherever you left it, at the size you left it.
 
-If you move this folder, build the app again: `sh app/build.sh`
+The window stays on top of others, so opening a chat can't cover it. Turn that off with **Window > Keep on Top** (Cmd+T).
+Closing the window keeps the dashboard running, so notifications still come. Open the app again to bring it back.
+It doesn't start by itself when you log in.
+
+If you move this folder, build the app again: `sh app/build.sh` (this needs Apple's free command line tools)
 
 Or start it from Terminal:
 
@@ -20,7 +24,7 @@ Then open <http://127.0.0.1:4777>. The page updates itself every few seconds.
 
 ## Stop it
 
-Quit **Claude Dashboard** from the Dock (right-click, then Quit).
+Quit **Claude Dashboard** (Cmd+Q, or right-click it in the Dock).
 If you started it in Terminal, press **Ctrl+C** in that window. Closing the window also stops it.
 
 ## Plan usage
@@ -113,12 +117,7 @@ The session you have open in the Claude app is highlighted. In split view, it's 
 
 ### Keep it next to your chats
 
-1. Ask Claude to open the dashboard in its browser pane, or open a browser pane there and go to `localhost:4777`.
-2. Right-click the pane's **Claude dashboard** tab and choose **Move to new window**.
-3. Make that window narrow and put it beside the main Claude window.
-
-Now a click opens the chat in the main window, and the dashboard stays where it is.
-Without step 2 the dashboard belongs to one chat, so it goes out of sight when you open another.
+Put the Claude window beside the dashboard's window. A click then opens the chat in Claude, and the dashboard stays where it is.
 
 ## New sessions
 
@@ -184,6 +183,6 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - `active.json`: remembers which sessions are in Active (ids only)
 - `history/`: the saved measurements
 - `known.json`: remembers which sessions you've already been asked about (ids only)
-- `app/`: builds the Claude Dashboard app and its notification helper, which lives in the Applications folder inside your home folder
-- `page/`: what you see in the browser
+- `app/`: builds the Claude Dashboard app (its window is `window.swift`) and its notification helper, which live in the Applications folder inside your home folder
+- `page/`: what you see in the window
 - `.claude/launch.json`: lets the Claude app start the dashboard in its preview pane
