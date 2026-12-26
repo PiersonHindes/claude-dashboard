@@ -33,6 +33,10 @@ The bars at the top show how much of your 5-hour and weekly limits you've used a
 with the same numbers as the Claude app. They're checked about once a minute while the page is open, and every 10 minutes otherwise.
 Checking doesn't use any of your limit.
 
+Click the bars for more: when you'll run out at this rate (or how full you'll be at the reset), your speed, tokens used and left, and when it resets.
+Click anywhere in the details to shrink them again. Claude only shares a percent, so **tokens left** is an estimate from how many tokens
+each percent has taken so far. Tokens are counted from the sessions on this Mac, so use on other devices isn't in them.
+
 If you're on track to run out before the reset, a yellow line under the bars says roughly when.
 It goes by the last hour for the 5-hour limit and the last day for the weekly one, and it's an estimate: it moves as you speed up or slow down.
 

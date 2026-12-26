@@ -189,12 +189,76 @@ function drawUsage() {
   $("usage-note").hidden = !notes[usage.status];
   const limits = usage.limits.map((limit) => ({ ...limit, left: limit.resets ? timeLeft(limit.resets) : "" }));
   sync($("usage"), limits, (limit) => limit.name, usageBar);
+  sync($("usage-boxes"), limits.map((limit) => ({ ...limit, tokens: tokensIn[limit.name] })), (limit) => limit.name, usageBox);
+  const none = !limits.length;
+  $("usage").hidden = none || usageOpen;
+  $("usage-more").hidden = none || !usageOpen;
   drawPace();
+  refreshTokens();
+}
+
+// ---------- the usage details ----------
+
+let usageOpen = false;
+try { usageOpen = localStorage.getItem("usage") === "open"; } catch { /* fine */ }
+let tokensIn = {};  // limit -> tokens used and left
+let tokensAt = 0;
+
+function usageBox(limit) {
+  const box = usageBar(limit);
+  setText(box.querySelector("p span:last-child"), `${limit.percent}% used`); // the time left has its own row here
+  box.classList.add("usage-box");
+  const { forecast, tokens } = limit;
+  const weekly = limit.name.startsWith("Weekly");
+  const at = (seconds) => new Date(seconds * 1000).toLocaleString([], { ...(weekly && { weekday: "short" }), hour: "numeric", minute: "2-digit" });
+  const row = (name, value, why = "", look = "") => {
+    const line = make("p", `usage-row ${look}`);
+    line.title = why;
+    line.append(make("span", "meta", name), make("span", "", value));
+    box.append(line);
+  };
+  const over = forecast?.over ?? 0;
+  const basis = `Going by the last ${over >= 48 ? `${Math.round(over / 24)} days` : over > 1.5 ? `${Math.round(over)} hours` : `${Math.round(over * 60)} minutes`}.`;
+  if (limit.percent >= 100) row("Runs out", "used up", "", "soon");
+  else if (limit.runsOut || forecast?.end) row("Runs out", `~${at(limit.runsOut || forecast.end)}`, `${basis} It moves as you speed up or slow down.`, "soon");
+  else if (forecast) row("At reset", `~${forecast.atReset}% used`, `${basis} You won’t run out at this speed.`);
+  else if (limit.name in CLOCKS) row("Runs out", "too early to say", "It needs a bit more use to go by.");
+  if (forecast) row("Speed", `${forecast.perHour}% an hour`, basis);
+  if (tokens) {
+    row("Tokens used", short(tokens.used), `${tokens.used.toLocaleString()}, counting what Claude re-reads`);
+    if (tokens.left != null) row("Tokens left", `~${short(tokens.left)}`);
+    row("Your messages", tokens.typed.toLocaleString());
+  }
+  if (limit.resets) {
+    row("Resets", at(limit.resets));
+    row("Time left", limit.left.replace(" left", ""));
+  }
+  return box;
+}
+
+async function refreshTokens() {
+  if (!usageOpen || Date.now() - tokensAt < 30000) return;
+  tokensAt = Date.now();
+  try {
+    tokensIn = JSON.parse(await load("/api/usage-details"));
+    drawUsage();
+  } catch { /* the rest still shows; it's asked again later */ }
+}
+
+// Click the bars for the details, and the details for the bars.
+for (const [from, to] of [["usage", "usage-more"], ["usage-more", "usage"]]) {
+  $(from).addEventListener("click", (event) => {
+    usageOpen = from === "usage";
+    try { localStorage.setItem("usage", usageOpen ? "open" : ""); } catch { /* fine */ }
+    drawUsage();
+    if (!event.detail) $(to).focus({ preventScroll: true });
+  });
 }
 
 // Only there when you're on track to run out before the reset.
 function drawPace() {
-  const soon = usage.limits.filter((limit) => limit.runsOut && limit.runsOut > Date.now() / 1000 && limit.percent < 100);
+  // The details already say it.
+  const soon = usageOpen ? [] : usage.limits.filter((limit) => limit.runsOut && limit.runsOut > Date.now() / 1000 && limit.percent < 100);
   sync($("pace"), soon.map(({ name, runsOut, resets }) => ({ name, runsOut, resets })), (s) => s.name, (s) => {
     const when = new Date(s.runsOut * 1000).toLocaleString([], s.name === "Weekly" ? { weekday: "long", hour: "numeric" } : { hour: "numeric", minute: "2-digit" });
     const line = make("p", "", `At this rate, your ${s.name === "Weekly" ? "weekly" : "5-hour"} limit runs out around ${when}.`);

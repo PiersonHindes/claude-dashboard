@@ -1783,12 +1783,12 @@ PACE = {"5-hour": (60 * 60, 15 * 60, 15 * 60, 10 * 60), "Weekly": (DAY, 6 * 60 *
 STARTED = time.time()
 
 
-def runs_out(limit, now):
-    """When this limit runs out at the speed you've been going, or None if it lasts until the reset."""
+def recent_use(limit, now):
+    """(percent used, over how many seconds) lately, or None if there's too little to go by."""
     name, percent, resets = limit["name"], limit["percent"], limit["resets"]
-    if name not in PACE or not resets or resets <= now or not 20 <= percent < 100:
+    if name not in PACE or not resets or resets <= now or percent >= 100:
         return None
-    look_back, enough, sooner, step = PACE[name]
+    look_back, enough = PACE[name][:2]
     opened_at = resets - WINDOWS[name]
     earlier = (opened_at, 0)          # every window starts at 0%
     for when, row in saved_rows("usage", max(opened_at, now - WINDOWS[name]), now):
@@ -1807,9 +1807,29 @@ def runs_out(limit, now):
     # A new row is saved when the number changes, so it was still the same when the stretch began.
     if since < now - look_back and STARTED <= now - look_back:
         since = now - look_back
-    if percent - before < 5 or now - since < enough:
+    return (max(0, percent - before), now - since) if now - since >= enough else None
+
+
+def forecast(limit, now):
+    """For the usage details: your speed in percent an hour, and either when it runs out or how full
+    it will be at the reset."""
+    lately = recent_use(limit, now)
+    if not lately:
         return None
-    end = now + (100 - percent) * (now - since) / (percent - before)
+    speed, step = lately[0] / lately[1], PACE[limit["name"]][3]
+    at_reset = limit["percent"] + speed * (limit["resets"] - now)
+    return {"over": round(lately[1] / 3600, 1), "perHour": round(speed * 3600, 1), "atReset": round(at_reset) if at_reset < 100 else None,
+            "end": round((now + (100 - limit["percent"]) / speed) / step) * step if at_reset >= 100 else None}
+
+
+def runs_out(limit, now):
+    """When this limit runs out at the speed you've been going, or None if that's not worth a warning."""
+    lately = recent_use(limit, now)
+    if not lately or limit["percent"] < 20 or lately[0] < 5:
+        return None
+    name, percent, resets = limit["name"], limit["percent"], limit["resets"]
+    sooner, step = PACE[name][2:]
+    end = now + (100 - percent) * lately[1] / lately[0]
     showing = any(l["name"] == name and l.get("runsOut") for l in usage["limits"])
     if end > resets - (0 if showing else sooner):     # once it shows, it doesn't flicker at the edge
         return None
@@ -1823,6 +1843,7 @@ def check_usage():
         if limits:
             for limit in limits:
                 limit["runsOut"] = runs_out(limit, time.time())
+                limit["forecast"] = forecast(limit, time.time())
             usage.update(status="ok", limits=limits)
         elif answer.get("rate_limits_available") is False:
             usage.update(status="none", limits=[])      # an account without plan limits
@@ -1968,6 +1989,21 @@ def usage_window(request):
     done, paused, totals = work_between(start, end)
     return {"name": name, "start": start, "end": end, "sure": sure, "totals": totals,
             "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused}
+
+
+def usage_details():
+    """Tokens used in each window that's running now, and about how many are left. Claude only gives
+    a percent, so what's left is worked out from how many tokens that percent took so far."""
+    found = {}
+    for limit in current_usage()["limits"]:
+        if limit["name"] not in WINDOWS or (limit["resets"] or 0) <= time.time():
+            continue
+        start, end, _ = window_span(limit["name"])
+        totals = work_between(start, end)[2]
+        used, percent = totals["tokens"], limit["percent"]
+        found[limit["name"]] = {"used": used, "typed": totals["typed"],
+                                "left": round(used * (100 - percent) / percent) if used and percent >= 5 else None}
+    return found
 
 
 def usage_by_project():
@@ -2463,6 +2499,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply_json(200, unpushed_details(parse_qs(query).get("id", [""])[0]))
                 except Refused as reason:
                     return self.reply_json(400, {"error": str(reason)})
+            if path == "/api/usage-details":
+                return self.reply_json(200, usage_details())
             if path == "/api/recap":
                 return self.reply_json(200, daily_recap(parse_qs(query).get("ago", [""])[0]))
             if path == "/api/window":

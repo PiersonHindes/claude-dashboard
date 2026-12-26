@@ -19,7 +19,10 @@
     <input type="search" id="search" placeholder="Search all sessions" maxlength="200" autocomplete="off" spellcheck="false">
   </div>
   <p id="usage-note" class="meta" hidden></p>
-  <div id="usage" aria-label="Plan usage" role="group"></div>
+  <button type="button" id="usage" aria-label="Plan usage" aria-expanded="false" aria-controls="usage-more"></button>
+  <button type="button" id="usage-more" aria-label="Plan usage details" aria-expanded="true" title="Click to shrink" hidden>
+    <span id="usage-boxes"></span>
+  </button>
   <div id="pace" role="status"></div>
   <div id="reset" hidden>
     <div id="clocks" aria-label="Time until your limits reset" role="group"></div>
