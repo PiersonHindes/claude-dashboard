@@ -20,6 +20,22 @@
   </div>
   <p id="usage-note" class="meta" hidden></p>
   <div id="usage" aria-label="Plan usage" role="group"></div>
+  <div id="reset" hidden>
+    <div id="clocks" aria-label="Time until your limits reset" role="group"></div>
+    <button type="button" id="window-toggle" class="quiet" aria-expanded="false" aria-controls="window">What got done this window</button>
+    <div id="window" hidden>
+      <div class="tabs" role="group" aria-label="Which window">
+        <button type="button" class="tab" data-window="5-hour" aria-pressed="true">5-hour window</button>
+        <button type="button" class="tab" data-window="Weekly" aria-pressed="false">This week</button>
+      </div>
+      <p id="window-span" class="meta"></p>
+      <p id="window-totals"></p>
+      <div id="window-done"></div>
+      <h3 class="sub">When it resets</h3>
+      <div id="window-paused"></div>
+      <p class="meta note">Made from what your session files already say, so it uses none of your limit.</p>
+    </div>
+  </div>
   <div id="mac-box">
     <div id="mac" aria-label="Your Mac" role="group" hidden>
       <div id="mac-warnings" role="status"></div>
@@ -37,32 +53,31 @@
   <p id="found" role="status"></p>
   <div id="found-list"></div>
 </main>
+<main id="history-page" hidden>
+  <a class="back meta" href="#">← All sessions</a>
+  <div class="page-head">
+    <h2>History</h2>
+    <div class="tabs" id="hist-ranges" role="group" aria-label="How far back"></div>
+  </div>
+  <p id="hist-summary" role="status"></p>
+  <div id="hist-charts"></div>
+  <p id="hist-detail" class="meta" aria-live="polite"></p>
+  <h3 class="sub">When your Mac was stressed</h3>
+  <div id="hist-episodes"></div>
+  <div class="page-foot">
+    <button type="button" id="history" class="quiet">Show the saved files in Finder</button>
+    <p id="history-note" class="meta" role="status"></p>
+  </div>
+</main>
 <main id="session" hidden>
   <a class="back meta" href="#">← All sessions</a>
   <div id="session-head"></div>
   <div id="messages"></div>
-  <p id="job" role="status"></p>
-  <form id="composer">
-    <p id="copy-note" hidden>This session is open in the Claude app. Your prompt will continue in a copy, so the original stays as it is.</p>
-    <p id="send-error" role="alert"></p>
-    <label class="sr-only" for="prompt">Your prompt</label>
-    <textarea id="prompt" rows="2" placeholder="Reply to this session"></textarea>
-    <div class="controls">
-      <label class="sr-only" for="mode">Permissions</label>
-      <select id="mode">
-        <option value="manual">Careful: refuse anything that needs my OK</option>
-        <option value="auto">Automatic: let Claude act, with safety checks</option>
-      </select>
-      <button type="button" id="stop" hidden>Stop</button>
-      <button type="submit" id="send">Send</button>
-    </div>
-  </form>
 </main>
 <footer id="footer">
   <p>Updates every few seconds. Rest the mouse on a status to see the reason for it. “Best guess” means it was worked out from recent activity, so it can be wrong.</p>
   <p id="hidden"></p>
-  <button type="button" id="history" class="quiet">Open saved history</button>
-  <p id="history-note" role="status"></p>
+  <a id="history-link" class="quiet" href="#history">Open history</a>
 </footer>
 </body>
 </html>

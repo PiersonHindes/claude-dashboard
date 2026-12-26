@@ -5,19 +5,20 @@ const GROUPS = [
   ["needs", "Needs you", ""],
   ["active", "Active", "Drag sessions here to keep them at the top."],
   ["working", "Working", ""],
+  ["paused", "Usage pause", ""],
   ["done", "Finished or idle", ""],
 ];
 // The order inside Active: what needs you, then what has finished, then what is still going.
-const RANK = { needs: 0, done: 1, working: 2 };
+const RANK = { needs: 0, done: 1, paused: 2, working: 3 };
 const NAMES = { you: "You", claude: "Claude", other: "Sent to Claude" };
 const $ = (id) => document.getElementById(id);
 
 let lastList = "";
-let open = null;   // the session being read: { id, size, head, follow }
+let open = null;   // the session being read: { id, size, head }
+let historyView = false; // the history page is showing
+const away = () => Boolean(open) || historyView; // the list isn't showing
 let timer = 0;
 let listScroll = 0; // where the list was, for coming back to it
-const drafts = {}; // unsent text, kept per session
-const returned = new Set(); // failed prompts already put back in the box
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -183,6 +184,189 @@ function drawUsage() {
   sync($("usage"), limits, (limit) => limit.name, usageBar);
 }
 
+// ---------- countdown to the next reset ----------
+
+const CLOCKS = { "5-hour": { label: "Refill in", length: 5 * 3600 }, Weekly: { label: "Weekly reset in", length: 7 * 86400 } };
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function shape(tag, attributes = {}, className = "") {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  if (className) node.setAttribute("class", className);
+  return node;
+}
+
+function mood(percent) {
+  if (percent >= 100) return "Paused till then";
+  if (percent >= 80) return "Running low";
+  if (percent >= 50) return "Pace yourself";
+  return "Plenty of room";
+}
+
+const two = (n) => String(n).padStart(2, "0");
+function countdown(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const [days, hours, minutes] = [Math.floor(s / 86400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60];
+  const clock = `${two(minutes)}:${two(s % 60)}`;
+  if (days) return `${days}d ${two(hours)}:${clock}`;
+  return `${hours}:${clock}`;
+}
+
+function resetTime(seconds) {
+  const when = new Date(seconds * 1000);
+  const sameDay = when.toDateString() === new Date().toDateString();
+  return when.toLocaleString([], sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
+function clock(limit) {
+  const { label, length } = CLOCKS[limit.name];
+  const box = make("div", `clock ${limit.percent >= 100 ? "out" : limit.severity}`);
+  box.dataset.resets = limit.resets;
+  box.dataset.length = length;
+  const ring = shape("svg", { viewBox: "0 0 36 36", "aria-hidden": "true" }, "ring");
+  ring.append(shape("circle", { cx: 18, cy: 18, r: 15.5 }, "ring-track"),
+    shape("circle", { cx: 18, cy: 18, r: 15.5, pathLength: 100, transform: "rotate(-90 18 18)" }, "ring-fill"));
+  const words = make("div", "clock-words");
+  const digits = make("p", "digits");
+  const below = make("p", "meta clock-mood");
+  const name = make("p", "meta", label);
+  name.append(make("span", "wide", ` · ${limit.name === "Weekly" ? "week" : "5 hours"}`));
+  words.append(name, digits, below);
+  box.append(ring, words);
+  box.title = `${limit.name}: ${limit.percent}% used\nResets ${new Date(limit.resets * 1000).toLocaleString()}`;
+  box.dataset.mood = `Resets ${resetTime(limit.resets)} · ${limit.percent}% used · ${mood(limit.percent)}`;
+  tickClock(box);
+  return box;
+}
+
+// Runs every second, changing only the numbers, so nothing else on the page moves.
+function tickClock(box) {
+  const left = Number(box.dataset.resets) - Date.now() / 1000;
+  const length = Number(box.dataset.length);
+  const gone = Math.min(1, Math.max(0, 1 - left / length));
+  box.querySelector(".ring-fill").setAttribute("stroke-dasharray", `${(gone * 100).toFixed(2)} 100`);
+  const fresh = left <= 0;
+  box.classList.toggle("fresh", fresh);
+  setText(box.querySelector(".digits"), fresh ? "Refilled" : countdown(left));
+  setText(box.querySelector(".clock-mood"), fresh
+    ? (length > 86400 ? "New week, full tank." : "Fresh limit. Back to it.") : box.dataset.mood);
+}
+setInterval(() => document.querySelectorAll(".clock").forEach(tickClock), 1000);
+
+function drawClocks() {
+  const limits = (usage?.limits ?? []).filter((limit) => CLOCKS[limit.name] && limit.resets);
+  $("reset").hidden = !limits.length || away();
+  sync($("clocks"), limits, (limit) => limit.name, clock);
+}
+
+// ---------- what got done this window ----------
+
+let windowName = "5-hour";
+let windowAt = 0;   // when the breakdown was last asked for
+let windowShown = "";
+
+function showWindow(show) {
+  $("window").hidden = !show;
+  $("window-toggle").setAttribute("aria-expanded", show);
+  try { localStorage.setItem("window", show ? "open" : ""); } catch { /* fine */ }
+  if (show) { windowAt = 0; refreshWindow(); }
+}
+$("window-toggle").addEventListener("click", () => showWindow($("window").hidden));
+for (const tab of document.querySelectorAll("#window .tab")) {
+  tab.addEventListener("click", () => {
+    windowName = tab.dataset.window;
+    document.querySelectorAll("#window .tab").forEach((other) => other.setAttribute("aria-pressed", other === tab));
+    windowAt = 0;
+    refreshWindow();
+  });
+}
+try { if (localStorage.getItem("window") === "open") showWindow(true); } catch { /* fine */ }
+
+const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+function doneFacts(d) {
+  const facts = [];
+  if (d.typed) facts.push(plural(d.typed, "message") + " from you");
+  if (d.replies) facts.push(plural(d.replies, "reply", "replies"));
+  if (d.tokens) facts.push(`${short(d.tokens)} tokens`);
+  if (d.files) facts.push(plural(d.files, "file") + " edited");
+  if (d.commits) facts.push(plural(d.commits, "commit"));
+  if (d.prs) facts.push(plural(d.prs, "pull request"));
+  return facts.join(" · ");
+}
+
+// A session's name. It opens the chat in Claude, or here if the app doesn't have it.
+function sessionLink(s, note) {
+  const link = make("a", "", s.name);
+  link.href = `#${s.id}`;
+  link.title = s.title + (s.inApp ? "\nOpen in Claude" : "");
+  if (s.inApp) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      openInClaude(s.id, note);
+    });
+  }
+  return link;
+}
+
+function doneItem(d) {
+  const box = make("article", "done-item");
+  const top = make("p");
+  const facts = make("p", "meta", doneFacts(d));
+  const strong = make("strong");
+  strong.append(sessionLink(d, facts));
+  top.append(strong);
+  top.append(make("span", "meta", ` · ${d.project}`));
+  box.append(top, facts);
+  if (d.summary) box.append(make("p", "summary brief", d.summary));
+  return box;
+}
+
+function pausedItem(p) {
+  const box = make("article", "done-item paused-item");
+  const top = make("p");
+  const reason = make("p", "meta", p.reason);
+  const strong = make("strong");
+  strong.append(sessionLink(p, reason));
+  top.append(strong);
+  top.append(make("span", "meta", ` · ${p.project}`));
+  box.append(top, reason);
+  if (p.asked) box.append(make("p", "summary brief", `You last asked: ${p.asked}`));
+  return box;
+}
+
+function drawWindow(data) {
+  const span = `${new Date(data.start * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })} to ${data.sure ? "the reset" : "now"}`;
+  setText($("window-span"), data.sure ? `From ${span}` : `Your reset time isn’t known yet, so this is the last ${data.name === "Weekly" ? "7 days" : "5 hours"}.`);
+  const t = data.totals;
+  setText($("window-totals"), t.sessions ? [plural(t.sessions, "session"), plural(t.typed, "message") + " from you",
+    `${short(t.tokens)} tokens`, t.files ? plural(t.files, "file") + " edited" : "", t.commits ? plural(t.commits, "commit") : ""]
+    .filter(Boolean).join(" · ") : "Nothing yet in this window. A clean slate.");
+  sync($("window-done"), data.done, (d) => d.id, doneItem);
+  if (data.more) $("window-done").append(make("p", "meta", `And ${plural(data.more, "more session")}.`));
+  if (data.paused.length) {
+    sync($("window-paused"), data.paused, (p) => p.id, pausedItem);
+    $("window-paused").append(make("p", "meta", "These won’t carry on by themselves. Open one and send a message after the reset."));
+  } else {
+    $("window-paused").replaceChildren(make("p", "meta", "Nothing is paused waiting for it."));
+  }
+}
+
+async function refreshWindow() {
+  if ($("window").hidden || $("reset").hidden) return;
+  if (Date.now() - windowAt < 30000) return;
+  windowAt = Date.now();
+  const name = windowName;
+  try {
+    const text = await load(`/api/window?name=${encodeURIComponent(name)}`);
+    if (name !== windowName || !text || text === windowShown) return;
+    windowShown = text;
+    drawWindow(JSON.parse(text));
+  } catch {
+    setText($("window-totals"), "This breakdown can’t be read right now.");
+  }
+}
+
 // ---------- the list of sessions ----------
 
 const reasonText = (s) => s.reason + (s.guess ? " (best guess)" : "");
@@ -221,7 +405,7 @@ function card(s) {
   box.dataset.spot = `${s.section} ${s.group}`;
   if (s.section === "active" && s.group === "done" && s.label !== "Stopped") box.classList.add("finished");
   const meta = make("p", "meta");
-  meta.append(make("span", "status", s.label), ` · ${s.project}` + (s.group === "needs" ? ` · ${reasonText(s)}` : ""));
+  meta.append(make("span", "status", s.label), ` · ${s.project}` + (["needs", "paused"].includes(s.group) ? ` · ${reasonText(s)}` : ""));
   meta.title = `${reasonText(s)}\n${s.folder}`;
 
   const top = make("div", "title");
@@ -266,7 +450,6 @@ function card(s) {
   const move = quietButton(isActive ? "Remove" : "Add to Active", () => moveCard(s.id, !isActive, "", true));
   if (isActive) move.setAttribute("aria-label", "Remove from Active");
   if (!isNew && s.section !== "found") actions.append(move);
-  if (s.inApp) actions.append(quietButton("Read or prompt here", () => { location.hash = s.id; }));
   below.append(actions);
   box.append(below);
   if (isNew) {
@@ -362,7 +545,7 @@ function addMarked(box, text, words) {
 // The search bar stays out of the way until you press the button.
 function openSearch(show) {
   $("find").setAttribute("aria-expanded", show);
-  $("search-box").hidden = !show || Boolean(open);
+  $("search-box").hidden = !show || away();
   if (show) return $("search").focus({ preventScroll: true });
   if ($("search").value) {
     $("search").value = "";
@@ -386,8 +569,8 @@ $("history").addEventListener("click", async () => {
 // Results take the place of the list while there is something in the search bar.
 function showSearch() {
   const searching = Boolean(searchText());
-  $("results").hidden = Boolean(open) || !searching;
-  $("groups").hidden = Boolean(open) || searching;
+  $("results").hidden = away() || !searching;
+  $("groups").hidden = away() || searching;
   $("hidden").hidden = searching;
 }
 
@@ -638,9 +821,8 @@ function drawHead(s) {
 }
 
 function drawSession(data) {
-  const running = Boolean(data.job?.running);
-  // Follow new messages only if you are at the very end, or have just sent one.
-  const follow = open.size === null || open.follow || innerHeight + scrollY > document.documentElement.scrollHeight - 30;
+  // Follow new messages only if you are at the very end.
+  const follow = open.size === null || innerHeight + scrollY > document.documentElement.scrollHeight - 30;
 
   keepPlace("#messages > *", () => {
     const head = JSON.stringify(data.card);
@@ -649,34 +831,13 @@ function drawSession(data) {
       open.head = head;
     }
     if (data.messages) {
-      const none = !data.messages.length && !running;
+      const none = !data.messages.length;
       sync($("messages"), none ? [{ who: "tools", text: "No messages yet." }] : data.messages, (m, i) => i, message);
       open.size = data.size;
     }
   });
 
-  // If a prompt never reached Claude, give it back so it can be sent again.
-  const unsent = !running && data.job?.unsent;
-  if (unsent && !returned.has(data.job.started) && !$("prompt").value) {
-    returned.add(data.job.started);
-    $("prompt").value = drafts[open.id] = unsent;
-  }
-
-  const busy = running || (data.live && data.card?.group === "working");
-  let note = "";
-  if (running) note = "Claude is working on your prompt…";
-  else if (data.job?.problem) note = data.job.problem;
-  else if (data.job?.stopped) note = "You stopped this reply.";
-  else if (busy) note = "This session is busy. You can send a prompt when it finishes.";
-  setText($("job"), note);
-  $("job").className = data.job?.problem && !running ? "problem" : "";
-  $("copy-note").hidden = !data.live || busy;
-  $("stop").hidden = !running;
-  if (!open.sending) $("send").disabled = busy;
-  setText($("send"), data.live ? "Send to a copy" : "Send");
-
   if (follow) scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
-  if (data.messages || !running) open.follow = false;
 }
 
 async function post(path, body) {
@@ -690,36 +851,274 @@ async function post(path, body) {
   return answer;
 }
 
-$("composer").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const current = open;
-  if ($("send").disabled) return;
-  current.sending = true;
-  $("send").disabled = true;
-  $("send-error").textContent = "";
-  try {
-    const { id } = await post("/api/send", { id: current.id, prompt: $("prompt").value, mode: $("mode").value });
-    delete drafts[current.id];
-    if (open === current) {
-      $("prompt").value = "";
-      if (id !== current.id) location.hash = id; // the copy
-      else current.follow = true;
-    }
-  } catch (problem) {
-    if (open === current) $("send-error").textContent = problem.message || "Your prompt couldn’t be sent.";
+// ---------- the history page ----------
+
+const RANGES = [["6h", "6 hours"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
+const CHART = { w: 700, h: 118, // the width is set to the space there is, so labels keep their size
+  left: 38, right: 8, top: 8, bottom: 20 };
+const PRESSURES = ["Normal", "High", "Critical"];
+const HEATS = ["Normal", "Warm", "Hot"];
+let histRange = "24h";
+try { if (RANGES.some(([key]) => key === localStorage.getItem("range"))) histRange = localStorage.getItem("range"); } catch { /* fine */ }
+let histAt = 0;      // when the history was last asked for
+let histShown = "";
+let hist = null;     // what the page is showing
+let cursors = [];    // the line that follows the mouse, one per graph
+let picks = [];      // the shading for a stretch you clicked, one per graph
+
+function drawRanges() {
+  $("hist-ranges").replaceChildren(...RANGES.map(([key, label]) => {
+    const tab = make("button", "tab", label);
+    tab.type = "button";
+    tab.setAttribute("aria-pressed", key === histRange);
+    tab.addEventListener("click", () => {
+      histRange = key;
+      try { localStorage.setItem("range", key); } catch { /* fine */ }
+      drawRanges();
+      histAt = 0;
+      refresh();
+    });
+    return tab;
+  }));
+}
+drawRanges();
+
+// A round number just above the biggest value, so the scale reads easily.
+function roundUp(value) {
+  const power = 10 ** Math.floor(Math.log10(value));
+  return [1, 2, 2.5, 5, 10].map((n) => n * power).find((n) => n >= value);
+}
+
+function axisTime(seconds, span) {
+  const when = new Date(seconds * 1000);
+  if (span <= 86400) return when.toLocaleTimeString([], { hour: "numeric" });
+  return when.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+const atTime = (seconds) => new Date(seconds * 1000).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+
+function chart(spec) {
+  const { w, h, left, right, top, bottom } = CHART;
+  const { start, end, step } = hist;
+  const x = (t) => left + ((t - start) / (end - start)) * (w - left - right);
+  const values = spec.values ?? hist.points.map((p) => p[spec.key]).filter((v) => v != null);
+  const max = spec.max ?? roundUp(Math.max(spec.least ?? 1, ...values));
+  const y = (v) => top + (1 - v / max) * (h - top - bottom);
+  const box = make("figure", "chart-box");
+  const head = make("figcaption", "chart-head");
+  head.append(make("span", "", spec.title));
+  if (values.length) head.append(make("span", "meta", spec.peak ? spec.peak(Math.max(...values)) : ""));
+  const svg = shape("svg", { viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": spec.title }, "chart");
+  for (const tick of [0, max / 2, max]) {
+    svg.append(shape("line", { x1: left, x2: w - right, y1: y(tick), y2: y(tick) }, "grid"));
+    const label = shape("text", { x: left - 6, y: y(tick) + 4, "text-anchor": "end" }, "axis");
+    label.textContent = `${+tick.toFixed(1)}${spec.unit}`;
+    svg.append(label);
   }
-  current.sending = false;
-  refresh();
+  const span = end - start;
+  for (let i = 0; i <= 4; i++) {
+    const t = start + (span * i) / 4;
+    const label = shape("text", { x: x(t), y: h - 5, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" }, "axis");
+    label.textContent = i === 4 ? "now" : axisTime(t, span);
+    svg.append(label);
+  }
+  // Orange and red shading behind the line where memory was short.
+  if (spec.shade) {
+    for (const p of hist.points) {
+      const level = p[spec.shade];
+      if (level) svg.append(shape("rect", { x: x(p.t), y: top, width: Math.max(1, x(p.t + step) - x(p.t)), height: h - top - bottom }, `shade level-${level}`));
+    }
+  }
+  for (const level of spec.lines ?? []) {
+    svg.append(shape("line", { x1: left, x2: w - right, y1: y(level.at), y2: y(level.at) }, `limit-line level-${level.level}`));
+  }
+  if (spec.bars) {
+    for (const p of hist.points) {
+      if (!p[spec.key]) continue;
+      svg.append(shape("rect", { x: x(p.t), y: y(p[spec.key]), width: Math.max(1, x(p.t + step) - x(p.t) - 0.6), height: y(0) - y(p[spec.key]) }, `bar ${spec.className}`));
+    }
+  } else if (spec.steps) {
+    for (const [name, className] of spec.steps) {
+      const points = hist.usageLines.filter((p) => p.limit === name);
+      if (!points.length) continue;
+      let path = `M${x(points[0].t).toFixed(1)},${y(points[0].percent).toFixed(1)}`;
+      for (const p of points.slice(1)) path += `H${x(p.t).toFixed(1)}V${y(p.percent).toFixed(1)}`;
+      path += `H${x(end).toFixed(1)}`;
+      svg.append(shape("path", { d: path }, `line ${className}`));
+    }
+  } else {
+    // A gap in the saved readings (the dashboard wasn't running) stays a gap.
+    let line = "";
+    let area = "";
+    let last = null;
+    for (const p of hist.points) {
+      const v = p[spec.key];
+      if (v == null) continue;
+      const [px, py] = [x(p.t + step / 2).toFixed(1), y(v).toFixed(1)];
+      if (last && p.t - last.t <= step * 2.5) {
+        line += `L${px},${py}`;
+        area += `L${px},${py}`;
+      } else {
+        if (last) area += `L${last.x},${y(0).toFixed(1)}Z`;
+        line += `M${px},${py}`;
+        area += `M${px},${y(0).toFixed(1)}L${px},${py}`;
+      }
+      last = { t: p.t, x: px };
+    }
+    if (last) area += `L${last.x},${y(0).toFixed(1)}Z`;
+    svg.append(shape("path", { d: area }, `area ${spec.className}`), shape("path", { d: line }, `line ${spec.className}`));
+  }
+  const pick = shape("rect", { x: 0, y: top, width: 0, height: h - top - bottom }, "pick");
+  const cursor = shape("line", { x1: 0, x2: 0, y1: top, y2: h - bottom }, "cursor");
+  pick.style.display = cursor.style.display = "none";
+  svg.append(pick, cursor);
+  picks.push({ node: pick, x });
+  cursors.push({ node: cursor, x });
+  svg.addEventListener("pointermove", (event) => {
+    const box = svg.getBoundingClientRect();
+    const t = start + (((event.clientX - box.left) / box.width) * w - left) / (w - left - right) * (end - start);
+    pointAt(t);
+  });
+  svg.addEventListener("pointerleave", () => pointAt(null));
+  if (spec.legend) {
+    const legend = make("span", "legend");
+    for (const [label, className] of spec.legend) legend.append(make("span", `key ${className}`, label));
+    head.append(legend);
+  }
+  box.append(head, svg);
+  return box;
+}
+
+// Follows the mouse across every graph at once, and says what was going on at that moment.
+function pointAt(t) {
+  const point = t == null ? null : hist.points.reduce((best, p) => (
+    !best || Math.abs(p.t + hist.step / 2 - t) < Math.abs(best.t + hist.step / 2 - t) ? p : best), null);
+  const near = point && Math.abs(point.t + hist.step / 2 - t) <= hist.step * 2;
+  for (const { node, x } of cursors) {
+    node.style.display = near ? "" : "none";
+    if (near) { node.setAttribute("x1", x(point.t + hist.step / 2)); node.setAttribute("x2", x(point.t + hist.step / 2)); }
+  }
+  if (!near) return setText($("hist-detail"), hist.points.length ? "Rest the mouse on a graph to see what was going on then." : "");
+  const facts = [];
+  if (point.mem != null) facts.push(`Memory ${point.mem}%` + (point.pressure != null ? ` (${PRESSURES[point.pressure]})` : ""));
+  if (point.cpu != null) facts.push(`Processor ${Math.round(point.cpu)}%` + (point.busy ? `, mostly ${point.busy}` : ""));
+  if (point.big) facts.push(`Most memory: ${point.big}`);
+  if (point.claude != null) facts.push(`Claude ${point.claude} GB`);
+  if (point.heat) facts.push(`Heat ${HEATS[point.heat]}`);
+  let text = `${atTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
+  if (point.working) text += `\nWorking: ${point.names.join(", ")}${point.working > point.names.length ? ` and ${point.working - point.names.length} more` : ""}`;
+  setText($("hist-detail"), text);
+}
+
+function pickStretch(episode, node) {
+  document.querySelectorAll(".episode.picked").forEach((other) => other.classList.remove("picked"));
+  node.classList.add("picked");
+  for (const { node: pick, x } of picks) {
+    pick.style.display = "";
+    pick.setAttribute("x", x(episode.start));
+    pick.setAttribute("width", Math.max(2, x(episode.end) - x(episode.start)));
+  }
+  pointAt(episode.start);
+  $("hist-charts").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function stressStrip() {
+  const { w, left, right } = CHART;
+  const { start, end, step } = hist;
+  const x = (t) => left + ((t - start) / (end - start)) * (w - left - right);
+  const box = make("figure", "chart-box strip-box");
+  const head = make("figcaption", "chart-head");
+  head.append(make("span", "", "Stress"));
+  const legend = make("span", "legend");
+  legend.append(make("span", "key level-0", "Fine"), make("span", "key level-1", "Stressed"), make("span", "key level-2", "Very stressed"));
+  head.append(legend);
+  const svg = shape("svg", { viewBox: `0 0 ${w} 16`, role: "img", "aria-label": "How stressed your Mac was over time" }, "chart strip");
+  svg.append(shape("rect", { x: left, y: 3, width: w - left - right, height: 10, rx: 3 }, "strip-empty"));
+  for (const p of hist.points) {
+    if (p.level == null) continue;
+    svg.append(shape("rect", { x: x(p.t), y: 3, width: Math.max(1, x(p.t + step) - x(p.t)), height: 10 }, `strip-part level-${p.level}`));
+  }
+  box.append(head, svg);
+  return box;
+}
+
+function minutes(m) {
+  if (m < 60) return `${m} min`;
+  return `${Math.floor(m / 60)} hr` + (m % 60 ? ` ${m % 60} min` : "");
+}
+
+function episodeItem(episode) {
+  const box = make("article", `episode level-${episode.level}`);
+  const length = Math.round((episode.end - episode.start) / 60);
+  const top = make("p", "title");
+  const name = make("button", "episode-time", `${atTime(episode.start)} to ${new Date(episode.end * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`);
+  name.type = "button";
+  name.title = "Show this on the graphs";
+  name.addEventListener("click", () => pickStretch(episode, box));
+  top.append(name, make("span", "meta", `${minutes(length)} · ${episode.level === 2 ? "very stressed" : "stressed"}`));
+  box.append(top);
+  for (const cause of episode.causes) box.append(make("p", "cause", cause));
+  if (episode.sessions.length) {
+    const names = episode.sessions.map((s) => s.name + (s.tokens ? ` (${short(s.tokens)} tokens)` : ""));
+    box.append(make("p", "meta", `Working then: ${names.join(", ")}${episode.more ? ` and ${episode.more} more` : ""}`));
+  } else {
+    box.append(make("p", "meta", "No session was saved as working then, so it was probably something else on your Mac."));
+  }
+  return box;
+}
+
+function drawHistory(data) {
+  hist = data;
+  CHART.w = Math.min(900, Math.max(300, $("hist-charts").clientWidth || 700));
+  cursors = [];
+  picks = [];
+  const label = RANGES.find(([key]) => key === data.range)[1];
+  if (!data.saved) {
+    setText($("hist-summary"), `Nothing saved from the last ${label} yet. The dashboard saves a reading every minute while it runs.`);
+  } else if (data.episodes.length) {
+    setText($("hist-summary"), `Your Mac was stressed ${plural(data.episodes.length, "time")} in the last ${label}, ${minutes(data.stressedMinutes)} in all. Click one below to see it on the graphs.`);
+  } else {
+    setText($("hist-summary"), `No stress in the last ${label}. Your Mac had it easy.`);
+  }
+  const claudeMax = Math.max(0, ...data.points.map((p) => p.claude ?? 0));
+  $("hist-charts").replaceChildren(
+    stressStrip(),
+    chart({ key: "mem", title: "Memory used", unit: "%", max: 100, className: "c-mem", shade: "pressure",
+      peak: (v) => `Peak ${v}%`, legend: [["High pressure", "level-1"], ["Critical", "level-2"]] }),
+    chart({ key: "cpu", title: "Processor", unit: "%", max: 100, className: "c-cpu",
+      lines: [{ at: 70, level: 1 }, { at: 90, level: 2 }], peak: (v) => `Peak ${Math.round(v)}%` }),
+    chart({ key: "claude", title: "Claude’s memory", unit: " GB", least: Math.max(1, claudeMax), className: "c-claude",
+      peak: (v) => `Peak ${v} GB` }),
+    chart({ key: "working", title: "Sessions working", unit: "", least: 2, className: "c-working", bars: true,
+      peak: (v) => `Up to ${v} at once` }),
+    chart({ key: "usage", title: "Plan usage", unit: "%", max: 100, steps: [["5-hour", "c-five"], ["Weekly", "c-week"]],
+      values: data.usageLines.map((p) => p.percent), legend: [["5-hour", "c-five"], ["Weekly", "c-week"]] }),
+  );
+  pointAt(null);
+  sync($("hist-episodes"), data.episodes.length ? data.episodes : [{ none: true }], (e) => (e.none ? "none" : e.start), (e) => (
+    e.none ? make("p", "meta", data.saved ? "None in this stretch." : "") : episodeItem(e)));
+}
+
+let resizing = 0;
+addEventListener("resize", () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => { if (historyView && hist && $("hist-charts").clientWidth !== CHART.w) drawHistory(hist); }, 150);
 });
 
-$("prompt").addEventListener("input", () => { drafts[open.id] = $("prompt").value; });
-$("prompt").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) $("composer").requestSubmit();
-});
-$("stop").addEventListener("click", async () => {
-  await post("/api/stop", { id: open.id }).catch(() => {});
-  refresh();
-});
+async function refreshHistory() {
+  if (Date.now() - histAt < 60000 && histShown.startsWith(histRange + "|")) return;
+  histAt = Date.now();
+  const range = histRange;
+  const text = await load(`/api/history-data?range=${range}`);
+  if (!historyView || range !== histRange || !text) return;
+  const data = JSON.parse(text);
+  useTheme(data.theme);
+  usage = data.usage;
+  if (histShown !== `${range}|${text}`) {
+    histShown = `${range}|${text}`;
+    drawHistory(data);
+  }
+}
 
 // ---------- keeping the page up to date ----------
 
@@ -736,7 +1135,9 @@ async function refresh() {
   let message = "";
   let problem = false;
   try {
-    if (current) {
+    if (historyView) {
+      await refreshHistory();
+    } else if (current) {
       const text = await load(`/api/session?id=${current.id}&size=${current.size ?? ""}`);
       if (open !== current) return;
       if (text) {
@@ -745,7 +1146,7 @@ async function refresh() {
         usage = data.usage;
         drawSession(data);
       }
-      else setText($("job"), "This session can’t be found.");
+      else $("messages").replaceChildren(make("p", "tool-note", "This session can’t be found."));
     } else {
       const text = await load("/api/sessions");
       if (open !== current) return;
@@ -759,12 +1160,17 @@ async function refresh() {
         lastList = text;
       }
       if (!searchTimer) search();
+      refreshWindow();
     }
     drawUsage();
+    drawClocks();
     blinkTogether();
     document.querySelectorAll("time").forEach((t) => setText(t, ago(Number(t.dataset.at))));
   } catch {
-    if (open !== current) return;
+    if (open !== current || historyView) {
+      if (historyView) setText($("hist-summary"), "The history can’t be read right now. Is the dashboard still running?");
+      if (open !== current) return;
+    }
     message = "Can’t reach the dashboard program. What you see may be old. Is it still running?";
     problem = true;
   }
@@ -776,22 +1182,22 @@ async function refresh() {
 
 function route() {
   const id = location.hash.slice(1);
-  if (!open) listScroll = scrollY;
+  if (!away()) listScroll = scrollY;
   open = /^[0-9a-f-]{36}$/.test(id) ? { id, size: null } : null;
-  $("footer").hidden = $("mac-box").hidden = $("find").hidden = Boolean(open);
-  $("search-box").hidden = Boolean(open) || !searchShown();
+  historyView = id === "history";
+  $("footer").hidden = $("mac-box").hidden = $("find").hidden = away();
+  $("search-box").hidden = away() || !searchShown();
   showSearch();
   $("session").hidden = !open;
+  $("history-page").hidden = !historyView;
+  $("reset").hidden = true; // drawn again with the next update, if it belongs
+  if (historyView) { histAt = 0; histShown = ""; document.title = "History · Claude dashboard"; }
   lastList = "";
   if (open) {
     $("session-head").replaceChildren();
     $("messages").replaceChildren(make("p", "tool-note", "Loading…"));
-    $("job").textContent = $("send-error").textContent = "";
-    $("prompt").value = drafts[id] ?? "";
-    $("mode").value = "manual"; // always start careful
-    $("send").disabled = true;
   }
-  scrollTo({ top: open ? 0 : listScroll, behavior: "instant" });
+  scrollTo({ top: away() ? 0 : listScroll, behavior: "instant" });
   refresh();
 }
 history.scrollRestoration = "manual";
