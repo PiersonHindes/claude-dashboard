@@ -601,6 +601,54 @@ $("note-form").addEventListener("submit", (event) => { event.preventDefault(); s
 $("note-delete").addEventListener("click", () => saveNote(""));
 $("note-cancel").addEventListener("click", () => $("note-dialog").close());
 
+// Puts a session in another project's box, or a new one. Only the dashboard changes: no files move.
+let projectFor = null;
+let projectChoices = new Map(); // project -> the names of its sessions on the list
+function editProject(s) {
+  projectFor = s;
+  projectChoices = new Map();
+  for (const other of lastList ? JSON.parse(lastList).sessions : []) {
+    const project = projectOf(other);
+    if (project && other.id !== s.id) projectChoices.set(project, [...(projectChoices.get(project) ?? []), other.name]);
+  }
+  projectChoices.delete(projectOf(s)); // it's there already
+  setText($("project-title"), `Put “${s.name}” with…`);
+  $("project-list").replaceChildren(...[...projectChoices].sort(([a], [b]) => projectName(a).localeCompare(projectName(b))).map(([project, names]) => {
+    const choice = make("button");
+    choice.type = "button";
+    if (!project.startsWith("name:")) choice.title = project;
+    choice.append(make("span", "", projectName(project)), make("span", "meta", names.length > 1 ? `${names.length} sessions` : names[0]));
+    choice.addEventListener("click", () => saveProject(project));
+    return choice;
+  }));
+  $("project-name").value = "";
+  $("project-undo").hidden = !s.inProject;
+  setText($("project-problem"), "");
+  $("project-dialog").showModal();
+}
+async function saveProject(project) {
+  const s = projectFor;
+  try {
+    // Its own folder's project needs no saving: that's where it goes by itself.
+    await post("/api/project", { id: s.id, project: project === folderOf(s) ? "" : project });
+    $("project-dialog").close();
+    lastList = lastFound = "";
+    refresh();
+  } catch (problem) {
+    setText($("project-problem"), problem.message || "That couldn’t be saved.");
+  }
+}
+$("project-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const name = $("project-name").value.trim().replace(/\s+/g, " ");
+  if (!name) return setText($("project-problem"), "Pick a project, or type a name.");
+  // A name that's on the list already means that project, not a second one like it.
+  const known = [...projectChoices.keys(), projectOf(projectFor)].find((project) => projectName(project).toLowerCase() === name.toLowerCase());
+  saveProject(known ?? `name:${name}`);
+});
+$("project-undo").addEventListener("click", () => saveProject(""));
+$("project-cancel").addEventListener("click", () => $("project-dialog").close());
+
 // The menu is separate from the cards too, so an update can't close it under your mouse.
 let menuFor = "";
 function openMenu(s, button) {
@@ -619,6 +667,7 @@ function openMenu(s, button) {
   if (!isInactive) choices.push(item("Deactivate", () => moveCard(s.id, false, "", true)));
   if (s.place !== "archived") choices.push(item("Archive", () => change("/api/archive", { id: s.id })));
   choices.push(item(s.note ? "Edit note" : "Note", () => editNote(s)));
+  if (byProject && s.section !== "new") choices.push(item("Move to project", () => editProject(s)));
   const menu = $("menu");
   menu.replaceChildren(...choices);
   menu.hidden = false;
@@ -652,7 +701,7 @@ function card(s) {
   box.dataset.spot = `${s.section} ${s.group}`;
   if (s.section === "active" && s.group === "done" && !["Stopped", READY].includes(s.label)) box.classList.add("finished");
   const meta = make("p", "meta");
-  meta.append(make("span", "status", s.label), ` · ${s.project}` + (["needs", "paused"].includes(s.group) || s.label === READY ? ` · ${reasonText(s)}` : ""));
+  meta.append(make("span", "status", s.label), ` · ${s.inProject ? projectName(s.inProject) : s.project}` + (["needs", "paused"].includes(s.group) || s.label === READY ? ` · ${reasonText(s)}` : ""));
   if (s.section === "found" && PLACES[s.place]) meta.append(` · ${PLACES[s.place]}`);
   meta.title = `${reasonText(s)}\n${s.folder}`;
 
@@ -765,7 +814,10 @@ $("projects").addEventListener("click", () => {
 });
 
 // A worktree is a second copy of a project, so it counts as that project.
-const projectOf = (s) => s.folder.replace(/\/\.claude\/worktrees\/.*/, "");
+// The one you chose yourself comes first.
+const folderOf = (s) => s.folder.replace(/\/\.claude\/worktrees\/.*/, "");
+const projectOf = (s) => s.inProject || folderOf(s);
+const projectName = (project) => (project.startsWith("name:") ? project.slice(5) : project.split("/").pop());
 // Where a project's box goes: with Active if any of its sessions is there, and so on down.
 const BOX_ORDER = ["active", "needs", "working", "paused", "inactive"];
 
@@ -780,7 +832,7 @@ function inBoxes(all, activeIds) {
     // By id last, because sorting busy ones by time would make them swap places at every refresh.
     sessions.sort((a, b) => rank(a) - rank(b) || (spot(a) < spot(b) ? -1 : spot(a) > spot(b) ? 1 : a.id.localeCompare(b.id)));
     boxes.set(folder, {
-      id: `project ${folder}`, folder, name: folder.split("/").pop(), sessions,
+      id: `project ${folder}`, folder, name: projectName(folder), sessions,
       section: BOX_ORDER.find((key) => sessions.some((s) => s.section === key)),
       group: sessions[0].group, // the most pressing one comes first
       first: sessions.reduce((a, b) => (spot(b) < spot(a) ? b : a)).id,
@@ -801,7 +853,7 @@ function projectBox({ name, folder }) {
   box.setAttribute("role", "group");
   box.setAttribute("aria-label", name);
   const head = make("div", "project-head");
-  head.title = folder;
+  if (!folder.startsWith("name:")) head.title = folder;
   head.append(make("strong", "", name), make("span", "meta"));
   box.append(head, make("div", "project-list"));
   return box;
@@ -1681,6 +1733,7 @@ function route() {
   $("recap-page").hidden = !recapView;
   $("period-page").hidden = !periodView;
   $("note-dialog").close();
+  $("project-dialog").close();
   $("push-dialog").close();
   closeMenu();
   $("reset").hidden = true; // drawn again with the next update, if it belongs

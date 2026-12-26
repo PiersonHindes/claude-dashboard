@@ -45,6 +45,8 @@ KNOWN_FILE = ACTIVE_FILE.with_name("known.json" if ACTIVE_FILE.name == "active.j
 # Your notes on sessions. They stay on this Mac: git is told to leave this file out.
 NOTES_FILE = ACTIVE_FILE.with_name("notes.json" if ACTIVE_FILE.name == "active.json" else "notes-" + ACTIVE_FILE.name)
 
+# Which project you put a session in yourself, for project mode.
+PROJECTS_FILE = ACTIVE_FILE.with_name("projects.json" if ACTIVE_FILE.name == "active.json" else "projects-" + ACTIVE_FILE.name)
 PLACES_FILE = ACTIVE_FILE.with_name("places.json" if ACTIVE_FILE.name == "active.json" else "places-" + ACTIVE_FILE.name)
 SETTINGS_FILE = ACTIVE_FILE.with_name("settings.json" if ACTIVE_FILE.name == "active.json" else "settings-" + ACTIVE_FILE.name)
 SHOW_FOR = 48 * 60 * 60      # the page only looks at sessions active this recently; search finds the rest
@@ -67,6 +69,7 @@ USAGE_EVERY = 60             # seconds between checks of your plan usage, while 
 
 REPOS_EVERY = 30             # seconds between checks for work that isn't on GitHub yet
 MAX_NOTE = 200               # characters in a note on a session
+MAX_PROJECT = 1000           # and in a project, which can be a folder
 DAY_STARTS = 5               # the daily recap's days begin at 5 AM, so a late night counts as the same day
 
 MAX_REQUEST = 10_000         # bytes the page may send at once
@@ -496,7 +499,8 @@ class Session:
             "resets": self.pause_ends() or None if group == "paused" else None,
             "summary": self.summary(),
             "inApp": self.path.stem in app_ids,
-            "note": note_for(self.path.stem),
+            "note": notes.get(self.path.stem),
+            "inProject": projects.get(self.path.stem),
             "tokens": {"new": new, "reread": reread, "written": written} if self.usage else None,
         }
 
@@ -817,27 +821,7 @@ def archive(request):
     return {}
 
 
-# ---------- your notes on sessions ----------
-
-notes = {}                            # session id -> your note
-notes_read = {"changed": None}
-
-
-def read_notes():
-    """Reads the notes again if the file changed."""
-    try:
-        changed = NOTES_FILE.stat().st_mtime_ns
-        if changed != notes_read["changed"]:
-            saved = json.loads(NOTES_FILE.read_bytes())
-            if not isinstance(saved, dict):
-                raise ValueError("not a list of notes")
-            notes.clear()
-            notes.update((i, text) for i, text in saved.items() if SESSION_ID.fullmatch(i) and isinstance(text, str))
-            notes_read["changed"] = changed
-    except FileNotFoundError:
-        notes.clear()
-        notes_read["changed"] = None
-
+# ---------- your notes on sessions, and the projects you put them in ----------
 
 def newest_id(session_id):
     """The session's id now, if it moved on to a newer file since."""
@@ -848,30 +832,66 @@ def newest_id(session_id):
     return session_id
 
 
-def note_for(session_id):
-    try:
-        read_notes()
-    except (OSError, ValueError, RecursionError):
-        pass                          # keep showing what was read before
-    return notes.get(session_id) or next((text for i, text in notes.items() if newest_id(i) == session_id), "")
+class SavedTexts:
+    """A file with one short text for each session, read again whenever it changes."""
+
+    def __init__(self, file):
+        self.file, self.changed, self.texts = file, None, {}
+
+    def read(self):
+        try:
+            changed = self.file.stat().st_mtime_ns
+            if changed != self.changed:
+                saved = json.loads(self.file.read_bytes())
+                if not isinstance(saved, dict):
+                    raise ValueError("not a list of texts")
+                self.texts = {i: text for i, text in saved.items() if SESSION_ID.fullmatch(i) and isinstance(text, str)}
+                self.changed = changed
+        except FileNotFoundError:
+            self.texts, self.changed = {}, None
+
+    def get(self, session_id):
+        try:
+            self.read()
+        except (OSError, ValueError, RecursionError):
+            pass                      # keep showing what was read before
+        return self.texts.get(session_id) or next(
+            (text for i, text in self.texts.items() if newest_id(i) == session_id), "")
+
+    def save(self, session_id, text):
+        """Saves one, or forgets it if the text is empty."""
+        if not find_session(session_id):
+            raise Refused("That session can’t be found.")
+        with scan_lock:
+            try:
+                self.read()           # if the file can't be read, stop here rather than save over it
+                changed = {i: old for i, old in self.texts.items() if newest_id(i) != newest_id(session_id)}
+                if text:
+                    changed[session_id] = text
+                write_ids(self.file, changed)
+                self.changed = None
+            except (OSError, ValueError, RecursionError):
+                raise Refused(f"That couldn’t be saved. Check {self.file.name} in the dashboard’s folder.")
+
+
+notes = SavedTexts(NOTES_FILE)
+projects = SavedTexts(PROJECTS_FILE)  # a project's folder as the page shows it, or "name:" and a name you made up
 
 
 def save_note(request):
-    session_id, text = as_text(request.get("id")), " ".join(as_text(request.get("text")).split())
-    if not find_session(session_id):
-        raise Refused("That session can’t be found.")
+    text = " ".join(as_text(request.get("text")).split())
     if len(text) > MAX_NOTE:
         raise Refused(f"A note can be up to {MAX_NOTE} characters.")
-    with scan_lock:
-        try:
-            read_notes()              # if the file can't be read, stop here rather than save over it
-            changed = {i: note for i, note in notes.items() if newest_id(i) != newest_id(session_id)}
-            if text:
-                changed[session_id] = text
-            write_ids(NOTES_FILE, changed)
-            notes_read["changed"] = None
-        except (OSError, ValueError, RecursionError):
-            raise Refused("Your note couldn’t be saved. Check notes.json in the dashboard’s folder.")
+    notes.save(as_text(request.get("id")), text)
+    return {}
+
+
+def choose_project(request):
+    """Puts a session in a project of your choice for project mode, or back with its own folder. No files are moved."""
+    project = as_text(request.get("project"))
+    if len(project) > MAX_PROJECT or not project.isprintable() or project.strip() == "name:":
+        raise Refused("That project name can’t be used.")
+    projects.save(as_text(request.get("id")), project)
     return {}
 
 
@@ -2645,7 +2665,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Type") != "application/json"):
             return self.reply(403, "text/plain", b"Forbidden")
         action = {"/api/open": open_in_app,
-                  "/api/active": move_active, "/api/archive": archive, "/api/dismiss": dismiss_warning, "/api/refresh": check_now, "/api/notifications": switch_notifications, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
+                  "/api/active": move_active, "/api/archive": archive, "/api/dismiss": dismiss_warning, "/api/refresh": check_now, "/api/notifications": switch_notifications, "/api/known": dismiss_new, "/api/note": save_note, "/api/project": choose_project, "/api/push": push_project, "/api/history": open_history}.get(self.path)
         if not action:
             return self.reply(404, "text/plain", b"Not found")
         try:

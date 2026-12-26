@@ -205,6 +205,10 @@ Press the folder button at the top to put sessions that work in the same project
 - A project with one session looks the same as always, and a brand new session stays on its own until you answer it.
 - The box is in Active if any of its sessions is. Use **⋯** to move a session that's in a box; the others can still be dragged.
 
+To put a session with another project yourself, press **⋯**, then **Move to project** (in project mode only). Pick a project, or type a name for a new one.
+**Take out** in the same box puts it back with its own folder. This only changes the dashboard: no files move.
+A project shows as a box once it has two sessions. Your choices are saved in `projects.json`, which git leaves out.
+
 ## The Inactive section
 
 **Inactive** sits at the very bottom, under the buttons for the other pages. It holds sessions that aren't doing anything, so the list stays short. It shows only:
@@ -268,6 +272,7 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - `notes.json`: your notes on sessions
 - `settings.json`: whether notifications are on, and which Mac warnings you dismissed
 - `places.json`: which sessions you moved or archived (ids only)
+- `projects.json`: which sessions you put in a project yourself
 - `known.json`: remembers which sessions you've already been asked about (ids only)
 - `app/`: builds the Claude Dashboard app (its window is `window.swift`) and its notification helper, which live in the Applications folder inside your home folder
 - `page/`: what you see in the window
