@@ -319,15 +319,19 @@ h3.sub { margin: 16px 0 4px; color: var(--soft); font-size: 12px; font-weight: 4
 .doing { margin-top: 4px; }
 .doing ul { margin: 1px 0 0; padding-left: 16px; }
 .page-foot { margin-top: 18px; }
-#links { display: flex; gap: 8px; margin-top: 12px; }
-#links a { display: grid; flex: 1; place-items: center; padding: 8px 6px; border-radius: 8px; background: var(--fill); color: var(--text); font-size: 13px; font-weight: 500; text-align: center; text-decoration: none; }
 .mac-warning button { display: grid; flex: none; place-items: center; width: 28px; height: 28px; color: var(--soft); font-size: 18px; line-height: 1; }
 .mac-warning button:hover { background: var(--fill); color: var(--text); }
-#notify { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 8px; padding: 8px 12px; background: var(--fill); font-size: 13px; font-weight: 500; }
-#notify::after { content: ""; width: 30px; height: 18px; border-radius: 99px; background: radial-gradient(circle at 9px 50%, #fff 6.5px, transparent 7px), light-dark(#0004, #fff3); }
-#notify[aria-checked="true"]::after { background: radial-gradient(circle at 21px 50%, #fff 6.5px, transparent 7px), var(--accent); }
+/* One slim panel: the other pages side by side, and the notifications switch under them */
+#panel { margin: 0 -12px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+#links { display: flex; }
+#links a { flex: 1; padding: 8px 4px; color: var(--soft); font-size: 12px; text-align: center; white-space: nowrap; }
+#links a + a { box-shadow: inset 1px 0 0 var(--line); }
+#notify { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 7px 12px; border-radius: 0; color: var(--soft); font-size: 12px; box-shadow: inset 0 1px 0 var(--line); }
+#links a:hover, #notify:hover { background: var(--hover); color: var(--text); }
+#panel :focus-visible { outline-offset: -2px; border-radius: 12px; }
+#notify::after { content: ""; width: 24px; height: 14px; border-radius: 99px; background: radial-gradient(circle at 7px 50%, #fff 4.5px, transparent 5px), light-dark(#0003, #ffffff2b); }
+#notify[aria-checked="true"]::after { background: radial-gradient(circle at 17px 50%, #fff 4.5px, transparent 5px), var(--accent); }
 #notify-problem { margin-top: 4px; color: var(--bad); }
-#links a:hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
 .spent-row { margin: 0 0 10px; }
 .spent-row p:first-child { display: flex; justify-content: space-between; gap: 12px; }
 .spent-row strong { min-width: 0; overflow-wrap: anywhere; }
