@@ -1,5 +1,6 @@
 // Everything from a session is shown with textContent, so it can never run as code.
 const REFRESH_MS = 3000;
+const READY = "Ready to continue"; // its limit has reset, but it needs a message from you
 const GROUPS = [
   ["new", "New", ""], // sections other than Active are hidden when empty
   ["needs", "Needs you", ""],
@@ -445,7 +446,7 @@ function drawWindow(data) {
   if (data.more) $("window-done").append(make("p", "meta", `And ${plural(data.more, "more session")}.`));
   if (data.paused.length) {
     sync($("window-paused"), data.paused, (p) => p.id, pausedItem);
-    $("window-paused").append(make("p", "meta", "These won’t carry on by themselves. Open one and send a message after the reset."));
+    $("window-paused").append(make("p", "meta", "Claude may carry some on by itself. For the rest, open one and send a message after the reset."));
   } else {
     $("window-paused").replaceChildren(make("p", "meta", "Nothing is paused waiting for it."));
   }
@@ -512,7 +513,10 @@ function unpushedMark(s) {
 }
 
 let toPush = null; // what the box is showing, and so exactly what Push would send
+let pushAsks = 0;  // counts each time the box opens, so a slow answer can't fill in a later one
 async function askToPush(s) {
+  const mine = ++pushAsks;
+  const isMine = () => mine === pushAsks && $("push-dialog").open;
   toPush = null;
   setText($("push-title"), `Checking ${s.project}…`);
   for (const id of ["push-where", "push-left", "push-problem"]) setText($(id), "");
@@ -523,8 +527,8 @@ async function askToPush(s) {
   try {
     const response = await fetch(`/api/unpushed?id=${s.id}`);
     const found = await response.json();
+    if (!isMine()) return;
     if (!response.ok) throw new Error(found.error);
-    if (!$("push-dialog").open) return;
     const { commits, files, titles, branch, project, head } = found;
     const left = files ? `${plural(files, "changed file")} ${files === 1 ? "isn’t" : "aren’t"} committed yet, so ${files === 1 ? "it" : "they"} can’t be pushed from here. Ask Claude to commit ${files === 1 ? "it" : "them"} first.` : "";
     setText($("push-left"), left);
@@ -542,6 +546,7 @@ async function askToPush(s) {
       setText($("push-cancel"), "Close");
     }
   } catch (problem) {
+    if (!isMine()) return;
     setText($("push-title"), "Couldn’t check this project");
     setText($("push-problem"), problem.message);
     setText($("push-cancel"), "Close");
@@ -645,9 +650,9 @@ function card(s) {
   if (s.open) box.classList.add("open"); // the one you have on screen in Claude
   box.dataset.status = s.group;
   box.dataset.spot = `${s.section} ${s.group}`;
-  if (s.section === "active" && s.group === "done" && s.label !== "Stopped") box.classList.add("finished");
+  if (s.section === "active" && s.group === "done" && !["Stopped", READY].includes(s.label)) box.classList.add("finished");
   const meta = make("p", "meta");
-  meta.append(make("span", "status", s.label), ` · ${s.project}` + (["needs", "paused"].includes(s.group) ? ` · ${reasonText(s)}` : ""));
+  meta.append(make("span", "status", s.label), ` · ${s.project}` + (["needs", "paused"].includes(s.group) || s.label === READY ? ` · ${reasonText(s)}` : ""));
   if (s.section === "found" && PLACES[s.place]) meta.append(` · ${PLACES[s.place]}`);
   meta.title = `${reasonText(s)}\n${s.folder}`;
 
@@ -749,7 +754,7 @@ function glide(list, before) {
 function drawList(data) {
   // Each session is shown once: in Active, in New, or else by its status.
   const place = (s) => (data.active.includes(s.id) ? "active" : data.new.includes(s.id) ? "new"
-    : s.group === "needs" ? "needs" : s.place === "inactive" || s.group === "done" ? "inactive" : s.group);
+    : s.group === "needs" && !s.quiet ? "needs" : s.place === "inactive" || s.group === "done" ? "inactive" : s.group);
   const all = data.sessions.map((s) => ({ ...s, section: place(s), open: s.id === data.focused }));
   const activeList = sections.find((s) => s.key === "active").list;
   const before = new Map([...activeList.children].map((node) => [node.dataset.key, node.getBoundingClientRect().top]));
@@ -1538,6 +1543,40 @@ async function refresh() {
   $("state").className = problem ? "problem" : "";
   clearTimeout(timer);
   timer = setTimeout(refresh, REFRESH_MS);
+}
+
+// ---------- swiping past the top to refresh ----------
+
+const PULL = 60; // pixels past the top that count as asking for it
+let pull = { at: 0, far: 0, ready: false };
+let pullTimer = 0;
+
+addEventListener("wheel", (event) => {
+  const now = Date.now();
+  // Scrolling comes as a stream of events. A new swipe has to start at the top, so scrolling
+  // up quickly from further down doesn't refresh when it gets there.
+  if (now - pull.at > 200) pull = { far: 0, ready: scrollY <= 0 };
+  pull.at = now;
+  if (!pull.ready || event.ctrlKey || press || document.querySelector("dialog[open]")) return;
+  if (scrollY > 0 || event.deltaY > 0) { pull.ready = false; return; }
+  if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+  pull.far -= event.deltaY * (event.deltaMode ? 20 : 1); // some mice count in lines
+  if (pull.far < PULL) return;
+  pull.ready = false; // once for each swipe
+  refreshNow();
+}, { passive: true });
+
+async function refreshNow() {
+  clearTimeout(pullTimer);
+  setText($("pulled"), "Refreshing…");
+  $("pulled").hidden = false;
+  try { await post("/api/refresh", {}); } catch { /* the refresh below says what's wrong */ }
+  windowAt = histAt = recapAt = tokensAt = 0;
+  await refresh();
+  if ($("state").className) { $("pulled").hidden = true; return; }
+  setText($("pulled"), "Refreshed");
+  clearTimeout(pullTimer);
+  pullTimer = setTimeout(() => { $("pulled").hidden = true; }, 1200);
 }
 
 function route() {

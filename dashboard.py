@@ -243,6 +243,9 @@ def short_name(title):
     return name[0].upper() + name[1:] if name.split()[0].islower() else name
 
 
+READY = "Ready to continue"           # the label once the limit that paused a session has reset
+
+
 class Session:
     """Remembers a summary of one file, so later checks read only the new lines."""
 
@@ -394,8 +397,8 @@ class Session:
                 limit = (self.paused["limit"] + " limit") if self.paused["limit"] else "usage limit"
                 if resets and now < resets:
                     reason = f"Paused until your {limit} resets {when_text(resets, now)}"
-                elif resets:
-                    reason = f"Your {limit} has reset. Send a message to pick it back up"
+                elif resets:          # not paused any more, but it hasn't carried on by itself
+                    return "done", READY, f"Your {limit} has reset. Send a message to pick it back up", False
                 else:
                     reason = f"Paused because your {limit} ran out"
                 return "paused", "Usage pause", reason, False
@@ -437,7 +440,10 @@ class Session:
             return self.paused["resets"]
         name = self.paused["limit"] or "5-hour"
         limit = next((l for l in usage["limits"] if l["name"] == name), None)
-        return limit["resets"] if limit and (limit["resets"] or 0) > self.last_active else 0
+        if not limit or (limit["resets"] or 0) <= self.last_active:
+            return 0
+        opened = limit["resets"] - WINDOWS[name]
+        return opened if opened > self.last_active else limit["resets"]     # a new window has begun since
 
     def asking(self, reason):
         """What it wants from you, in its own words. Empty if there are none."""
@@ -772,7 +778,7 @@ def read_places():
         return {}
     if not isinstance(saved, dict):
         raise ValueError("not a list of places")
-    return {i: {"to": place["to"], "at": as_count(place.get("at"))} for i, place in saved.items()
+    return {i: {"to": place["to"], "at": saved_number(place.get("at")) or 0} for i, place in saved.items()
             if SESSION_ID.fullmatch(i) and isinstance(place, dict) and place.get("to") in ("active", "inactive", "archived")}
 
 
@@ -1173,7 +1179,8 @@ def scan(for_page=True):
                     pass
             active = add_prompted(moved, now)
         if not for_page:
-            return {"sessions": cards, "open": len(live)}
+            return {"sessions": cards, "open": len(live),
+                    "quiet": {card["id"] for card in cards if stays_quiet(card, places.get(card["id"]), active)}}
         new = new_sessions([path for _, path in files], active, now)
         cards = [card for card in cards if listed(card, places.get(card["id"]), active, new, now)]
         mark_unpushed(cards)
@@ -1190,13 +1197,23 @@ def where_you_put(session_id, place, active):
     return place["to"] if place and place["to"] != "active" else ""
 
 
+def stays_quiet(card, place, active):
+    """Whether you put a session away and nothing new has come up since. In an archived one, only a
+    question or request that's really waiting for you counts, not a best guess."""
+    to = where_you_put(card["id"], place, active)
+    if to not in ("inactive", "archived"):
+        return False
+    return card["lastActive"] <= place["at"] or (to == "archived" and card["guess"])
+
+
 def listed(card, place, active, new, now):
     """Whether a session is on the list. Also notes on its card where you put it."""
     to = card["place"] = where_you_put(card["id"], place, active)
+    card["quiet"] = stays_quiet(card, place, active)
     if to == "archived":
         # It comes back when you write in it (that puts it in Active), or when it needs you for something new.
-        return card["group"] == "needs" and not card["guess"] and card["lastActive"] > place["at"]
-    return (to in ("active", "inactive") or card["group"] != "done" or card["id"] in new
+        return card["group"] == "needs" and not card["quiet"]
+    return (to in ("active", "inactive") or card["group"] != "done" or card["label"] == READY or card["id"] in new
             or now - max(card["lastActive"], opened_at.get(card["id"], 0)) < INACTIVE_FOR)
 
 
@@ -1743,7 +1760,7 @@ def watch():
     while True:
         try:
             now = scan(for_page=False)
-            due = due_notices(now["sessions"], seen, first)
+            due = [card for card in due_notices(now["sessions"], seen, first) if card["id"] not in now["quiet"]]
             first = False
             if settings["notifications"]:
                 notify(due)
@@ -2016,6 +2033,15 @@ def current_usage():
     return dict(usage)
 
 
+def check_now(_request):
+    """You asked for a refresh, so your usage and the GitHub marks are checked at the next look, not when they're due."""
+    with usage_lock:
+        if not usage_checks and time.time() - usage_times["tried"] >= 10:
+            usage_times["tried"] = 0
+    repos_checked["at"] = 0
+    return {}
+
+
 # ---------- what got done in a usage window ----------
 
 # Everything here comes from what the session files already say: no prompt is sent, so it uses none of your limit.
@@ -2252,7 +2278,7 @@ def work_between(start, end, day=None):
                     done.append(dict(counts, files=len(counts["files"]), id=card["id"], inApp=card["inApp"], name=card["name"],
                                      title=card["title"], project=card["project"], label=card["label"],
                                      group=card["group"], summary=brief(words), place=place))
-                if card and card["group"] == "paused":
+                if card and (card["group"] == "paused" or card["label"] == READY):
                     paused.append({"id": card["id"], "inApp": card["inApp"], "name": card["name"], "title": card["title"],
                                    "project": card["project"], "reason": card["reason"], "resets": card["resets"],
                                    "asked": tidy(activity.asked, 200)})
@@ -2619,7 +2645,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Type") != "application/json"):
             return self.reply(403, "text/plain", b"Forbidden")
         action = {"/api/open": open_in_app,
-                  "/api/active": move_active, "/api/archive": archive, "/api/dismiss": dismiss_warning, "/api/notifications": switch_notifications, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
+                  "/api/active": move_active, "/api/archive": archive, "/api/dismiss": dismiss_warning, "/api/refresh": check_now, "/api/notifications": switch_notifications, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
         if not action:
             return self.reply(404, "text/plain", b"Not found")
         try:
