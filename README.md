@@ -39,6 +39,11 @@ each percent has taken so far. Tokens are counted from the sessions on this Mac,
 
 The prediction goes by the last hour for the 5-hour limit and the last day for the weekly one. It moves as you speed up or slow down.
 
+## Refreshing
+
+The page updates itself every few seconds. To refresh it right away, scroll up again when you're already at the top.
+That also checks your usage and the GitHub marks early, which can take a few seconds more to show.
+
 ## Countdown to the reset
 
 When a limit is nearly used up, a clock under the usage bars counts down to its reset. The 5-hour one shows when less than 10% is left,
@@ -51,8 +56,8 @@ Press **Period history** at the bottom of the page to see, for the current 5 hou
 
 - each session you worked in, with how many messages you sent, Claude's replies, tokens, files Claude edited and commits it made
 - Claude's last words in each one, or its recap if it wrote one
-- **When it resets**: the sessions paused by the limit, and what you last asked each of them. They don't carry on by themselves,
-  so open one and send a message after the reset.
+- **When it resets**: the sessions paused by the limit, and what you last asked each of them. Claude may carry some on by itself.
+  For the rest, open one and send a message after the reset.
 
 All of this comes from what the session files already say. Nothing is sent to Claude, so it uses none of your limit.
 
@@ -196,7 +201,7 @@ gray is finished, stopped or idle.
 **Inactive** holds sessions that aren't doing anything, so the list stays short. It shows only:
 
 - ones you opened or used in the last hour
-- ones you put there yourself, which stay until you move them
+- ones you put there yourself, which stay until you move them. If one needs you for something new, it moves to **Needs you** by itself
 
 Everything else is a search away.
 
@@ -205,7 +210,8 @@ Everything else is a search away.
 Press **⋯** on any card, search results too:
 
 - **Activate** or **Deactivate** moves it to Active or Inactive
-- **Archive** hides it from the list. It comes back when you write in it, or when it needs you again, and search still finds it.
+- **Archive** hides it from the list. It comes back when you write in it, or when Claude is waiting for your answer or OK there.
+  Until then it sends no notifications, and search still finds it.
   This is only in the dashboard: the chat stays where it is in the Claude app
 - **Note** adds a reminder to the card
 
@@ -219,7 +225,8 @@ Your choices are saved in `places.json` (ids only), which git leaves out.
   For sessions in Terminal, it's a guess: Claude asked to use a tool and nothing has happened for 30 seconds.
 - **Working**: Claude is busy.
 - **Usage pause**: your plan's limit ran out partway through, so Claude stopped. The card says when the limit resets.
-  Once it has, send a message to carry on. These show in dark blue, with a pause sign, and don't send notifications.
+  These show in dark blue, with a pause sign, and don't send notifications.
+- **Ready to continue**: that limit has reset, but the session hasn't carried on by itself. Send it a message to pick it back up.
 - **Finished, Stopped or Idle**: nothing is happening. Idle means no activity for over a day.
 
 **Best guess** means the status was worked out from recent activity, so it can be wrong.
