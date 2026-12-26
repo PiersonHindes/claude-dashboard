@@ -915,13 +915,14 @@ function chart(spec) {
   const x = (t) => left + ((t - start) / (end - start)) * (w - left - right);
   const values = spec.values ?? hist.points.map((p) => p[spec.key]).filter((v) => v != null);
   const max = spec.max ?? roundUp(Math.max(spec.least ?? 1, ...values));
-  const y = (v) => top + (1 - v / max) * (h - top - bottom);
+  const min = spec.min ?? 0; // where the scale starts; anything lower sits on the bottom line
+  const y = (v) => top + (1 - (Math.max(v, min) - min) / (max - min)) * (h - top - bottom);
   const box = make("figure", "chart-box");
   const head = make("figcaption", "chart-head");
   head.append(make("span", "", spec.title));
   if (values.length) head.append(make("span", "meta", spec.peak ? spec.peak(Math.max(...values)) : ""));
   const svg = shape("svg", { viewBox: `0 0 ${w} ${h}`, role: "img", "aria-label": spec.title }, "chart");
-  for (const tick of [0, max / 2, max]) {
+  for (const tick of [min, (min + max) / 2, max]) {
     svg.append(shape("line", { x1: left, x2: w - right, y1: y(tick), y2: y(tick) }, "grid"));
     const label = shape("text", { x: left - 6, y: y(tick) + 4, "text-anchor": "end" }, "axis");
     label.textContent = `${+tick.toFixed(1)}${spec.unit}`;
@@ -971,13 +972,13 @@ function chart(spec) {
         line += `L${px},${py}`;
         area += `L${px},${py}`;
       } else {
-        if (last) area += `L${last.x},${y(0).toFixed(1)}Z`;
+        if (last) area += `L${last.x},${y(min).toFixed(1)}Z`;
         line += `M${px},${py}`;
-        area += `M${px},${y(0).toFixed(1)}L${px},${py}`;
+        area += `M${px},${y(min).toFixed(1)}L${px},${py}`;
       }
       last = { t: p.t, x: px };
     }
-    if (last) area += `L${last.x},${y(0).toFixed(1)}Z`;
+    if (last) area += `L${last.x},${y(min).toFixed(1)}Z`;
     svg.append(shape("path", { d: area }, `area ${spec.className}`), shape("path", { d: line }, `line ${spec.className}`));
   }
   const pick = shape("rect", { x: 0, y: top, width: 0, height: h - top - bottom }, "pick");
@@ -1016,7 +1017,8 @@ function pointAt(t) {
   if (point.cpu != null) facts.push(`Processor ${Math.round(point.cpu)}%` + (point.busy ? `, mostly ${point.busy}` : ""));
   if (point.big) facts.push(`Most memory: ${point.big}`);
   if (point.claude != null) facts.push(`Claude ${point.claude} GB`);
-  if (point.heat) facts.push(`Temp ${HEATS[point.heat]}`);
+  if (point.temp != null) facts.push(`Temp ${point.temp}°${hist.tempUnit}`);
+  else if (point.heat) facts.push(`Temp ${HEATS[point.heat]}`);
   let text = `${atTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
   if (point.working) text += `\nWorking: ${point.names.join(", ")}${point.working > point.names.length ? ` and ${point.working - point.names.length} more` : ""}`;
   setText($("hist-detail"), text);
@@ -1099,6 +1101,9 @@ function drawHistory(data) {
       peak: (v) => `Peak ${v}%`, legend: [["High pressure", "level-1"], ["Critical", "level-2"]] }),
     chart({ key: "cpu", title: "Processor", unit: "%", max: 100, className: "c-cpu",
       lines: [{ at: 70, level: 1 }, { at: 90, level: 2 }], peak: (v) => `Peak ${Math.round(v)}%` }),
+    chart({ key: "temp", title: "Temp", unit: "°", className: "c-temp",
+      ...(data.tempUnit === "F" ? { min: 90, max: 230 } : { min: 30, max: 110 }), // as on the Temp slider
+      lines: data.tempPoints.map((at, i) => ({ at, level: ["watch", 1, 2][i] })), peak: (v) => `Peak ${v}°${data.tempUnit}` }),
     chart({ key: "claude", title: "Claude’s memory", unit: " GB", least: Math.max(1, claudeMax), className: "c-claude",
       peak: (v) => `Peak ${v} GB` }),
     chart({ key: "working", title: "Sessions working", unit: "", least: 2, className: "c-working", bars: true,

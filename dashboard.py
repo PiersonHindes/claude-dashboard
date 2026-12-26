@@ -1214,6 +1214,7 @@ def mac_reading(row):
         levels.append(2 if share >= 60 else 1 if share >= 40 else 0)
     return {"mem": round(100 * used / total) if used is not None and total else None,
             "memGB": used, "pressure": pressure, "cpu": cpu, "claude": claude, "share": share, "heat": heat,
+            "temp": saved_number(row.get("Chip temperature (°C)")),
             "swap": saved_number(row.get("Swap (GB)")), "open": saved_number(row.get("Open sessions")),
             "busy": row.get("Busiest app", ""), "big": row.get("Most memory: app", ""),
             "bigGB": saved_number(row.get("Most memory (GB)")), "level": max(levels)}
@@ -1324,7 +1325,8 @@ def history_page(span_name):
         top = lambda key: max((r[key] for r in rows if r[key] is not None), default=None)
         most = lambda key: (Counter(r[key] for r in rows if r[key]).most_common(1) or [("", 0)])[0][0]
         points.append({"t": start + index * step, "mem": top("mem"), "pressure": top("pressure"), "cpu": top("cpu"),
-                       "claude": top("claude"), "heat": top("heat"), "swap": top("swap"), "open": top("open"),
+                       "claude": top("claude"), "heat": top("heat"),
+                       "temp": None if top("temp") is None else in_your_unit(top("temp")), "swap": top("swap"), "open": top("open"),
                        "busy": most("busy"), "big": most("big"), "level": top("level") if rows else None,
                        "working": len(names), "names": names[:4], "readings": len(rows)})
     usage_points, before = [], {}
@@ -1341,7 +1343,8 @@ def history_page(span_name):
     usage_points = list(before.values()) + usage_points
     episodes = stressed_stretches(readings, by_session, spans)
     return {"range": span_name, "start": start, "end": end, "step": step, "theme": app_theme(),
-            "usage": current_usage(), "points": points, "usageLines": usage_points, "episodes": episodes,
+            "usage": current_usage(), "points": points,
+            "tempPoints": [in_your_unit(t) for t in TEMP_POINTS], "tempUnit": degrees(0)[-1], "usageLines": usage_points, "episodes": episodes,
             "stressedMinutes": round(sum(e["end"] - e["start"] for e in episodes) / 60),
             "saved": bool(readings)}
 
@@ -1844,14 +1847,19 @@ def chip_temperature():
     return sum(t for _, t in chip_recent) / len(chip_recent)
 
 
-def degrees(celsius):
-    """In the unit chosen in System Settings, or the one your region uses."""
+def in_your_unit(celsius):
+    """The number in °F or °C: the unit chosen in System Settings, or the one your region uses."""
     global uses_fahrenheit
     if uses_fahrenheit is None:
         chosen = ask_mac("/usr/bin/defaults", "read", "-g", "AppleTemperatureUnit").strip()
         region = ask_mac("/usr/bin/defaults", "read", "-g", "AppleLocale").strip()
         uses_fahrenheit = chosen == "Fahrenheit" if chosen else bool(re.search(r"_US\b", region))
-    return f"{celsius * 9 / 5 + 32:.0f}°F" if uses_fahrenheit else f"{celsius:.0f}°C"
+    return round(celsius * 9 / 5 + 32 if uses_fahrenheit else celsius)
+
+
+def degrees(celsius):
+    number = in_your_unit(celsius)
+    return f"{number}°F" if uses_fahrenheit else f"{number}°C"
 
 
 def app_use():
