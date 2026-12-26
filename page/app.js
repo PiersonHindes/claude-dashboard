@@ -472,6 +472,7 @@ async function refreshWindow() {
 
 // ---------- the list of sessions ----------
 
+const STATUSES = [["needs", "Needs you"], ["working", "Working"], ["done", "Finished"], ["paused", "Paused"]]; // ones you can set yourself
 const reasonText = (s) => s.reason + (s.guess ? " (best guess)" : "");
 const PLACES = { active: "in Active", inactive: "in Inactive", archived: "archived" };
 
@@ -660,6 +661,12 @@ function openMenu(s, button) {
     choice.addEventListener("click", () => { closeMenu(true); action(); });
     return choice;
   };
+  // The same menu again, with the statuses in it. Yours lasts until the real one changes.
+  const statusChoices = () => {
+    const set = (status) => () => change("/api/status", { id: s.id, status }, true);
+    const others = STATUSES.filter(([group, label]) => (s.byYou ? group !== s.group : label !== s.label)).map(([group, label]) => item(label, set(group)));
+    return s.byYou ? [item(`Back to real: ${s.byYou.real}`, set("")), ...others] : others;
+  };
   const isActive = s.section === "active" || s.place === "active";
   const isInactive = s.section === "inactive" || s.place === "inactive";
   const choices = [];
@@ -667,7 +674,11 @@ function openMenu(s, button) {
   if (!isInactive) choices.push(item("Deactivate", () => moveCard(s.id, false, "", true)));
   if (s.place !== "archived") choices.push(item("Archive", () => change("/api/archive", { id: s.id })));
   choices.push(item(s.note ? "Edit note" : "Note", () => editNote(s)));
+  choices.push(item("Change status", () => showMenu(s, cardFor(s.id)?.querySelector(".more") ?? button, statusChoices())));
   if (byProject && s.section !== "new") choices.push(item("Move to project", () => editProject(s)));
+  showMenu(s, button, choices);
+}
+function showMenu(s, button, choices) {
   const menu = $("menu");
   menu.replaceChildren(...choices);
   menu.hidden = false;
@@ -701,7 +712,7 @@ function card(s) {
   box.dataset.spot = `${s.section} ${s.group}`;
   if (s.section === "active" && s.group === "done" && !["Stopped", READY].includes(s.label)) box.classList.add("finished");
   const meta = make("p", "meta");
-  meta.append(make("span", "status", s.label), ` · ${s.inProject ? projectName(s.inProject) : s.project}` + (["needs", "paused"].includes(s.group) || s.label === READY ? ` · ${reasonText(s)}` : ""));
+  meta.append(make("span", "status", s.label), ` · ${s.inProject ? projectName(s.inProject) : s.project}` + (s.byYou ? " · set by you" : ["needs", "paused"].includes(s.group) || s.label === READY ? ` · ${reasonText(s)}` : ""));
   if (s.section === "found" && PLACES[s.place]) meta.append(` · ${PLACES[s.place]}`);
   meta.title = `${reasonText(s)}\n${s.folder}`;
 
@@ -752,7 +763,7 @@ function card(s) {
   if (s.unpushed) below.append(unpushedMark(s));
   const more = make("button", "quiet more", "⋯");
   more.type = "button";
-  more.title = "Move, archive or add a note";
+  more.title = "Move, archive, change the status or add a note";
   more.setAttribute("aria-label", `More for ${s.name}`);
   more.setAttribute("aria-haspopup", "menu");
   more.addEventListener("click", () => openMenu(s, more));
@@ -862,7 +873,8 @@ function projectBox({ name, folder }) {
 // Fills in a project's box. The box itself stays, so its cards update one by one like the others.
 function fillBox(node, box) {
   const labels = new Map();
-  for (const s of box.sessions) labels.set(s.label, (labels.get(s.label) ?? 0) + 1);
+  // One you put away while it needed you isn't asking any more.
+  for (const s of box.sessions) if (s.group !== "needs" || !s.quiet) labels.set(s.label, (labels.get(s.label) ?? 0) + 1);
   setText(node.querySelector(".project-head .meta"), [...labels].map(([label, n]) => `${n} ${label.toLowerCase()}`).join(" · "));
   node.classList.toggle("needs", box.sessions.some((s) => s.group === "needs" && !s.quiet));
   node.dataset.status = box.group;
@@ -902,7 +914,7 @@ function drawList(data) {
   });
   if (order() !== oldOrder) glide(activeList, before);
   blinkTogether();
-  const waiting = data.sessions.filter((s) => s.group === "needs").length;
+  const waiting = data.sessions.filter((s) => s.group === "needs" && !s.quiet).length;
   document.title = waiting ? `(${waiting}) Claude dashboard` : "Claude dashboard";
 }
 

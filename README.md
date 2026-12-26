@@ -227,8 +227,11 @@ Press **⋯** on any card, search results too:
   Until then it sends no notifications, and search still finds it.
   This is only in the dashboard: the chat stays where it is in the Claude app
 - **Note** adds a reminder to the card
+- **Change status** lets you set it to Needs you, Working, Finished or Paused yourself. The card then says "set by you".
+  It goes back by itself as soon as the session's real status changes, or anything new happens in one that wasn't working.
+  To undo it sooner, pick **Back to real**. Your own status sends no notifications, and the history keeps the real one
 
-Your choices are saved in `places.json` (ids only), which git leaves out.
+Your choices are saved in `places.json` (ids only) and `statuses.json`, which git leaves out.
 
 ## What the statuses mean
 
@@ -254,6 +257,7 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
   Rest your mouse on the card to read all of it.
   Sessions without one show their latest message instead.
 - Active shows sessions used in the last 48 hours, plus any you put there yourself. An older one comes back once it's used again.
+  One paused by a usage limit stays on the list until a day after the reset.
   One that's still open and waiting for your answer stays, however old it is.
 - Conversations show all your messages and Claude's replies. Tool use is shortened to notes like "Used Bash ×3".
 - "Tokens" includes Claude re-reading the conversation at every step, so the total gets big fast.
@@ -273,6 +277,7 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - `settings.json`: whether notifications are on, and which Mac warnings you dismissed
 - `places.json`: which sessions you moved or archived (ids only)
 - `projects.json`: which sessions you put in a project yourself
+- `statuses.json`: statuses you set yourself, until they change back
 - `known.json`: remembers which sessions you've already been asked about (ids only)
 - `app/`: builds the Claude Dashboard app (its window is `window.swift`) and its notification helper, which live in the Applications folder inside your home folder
 - `page/`: what you see in the window

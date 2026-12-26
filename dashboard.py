@@ -47,9 +47,12 @@ NOTES_FILE = ACTIVE_FILE.with_name("notes.json" if ACTIVE_FILE.name == "active.j
 
 # Which project you put a session in yourself, for project mode.
 PROJECTS_FILE = ACTIVE_FILE.with_name("projects.json" if ACTIVE_FILE.name == "active.json" else "projects-" + ACTIVE_FILE.name)
+# The status you gave a session yourself, until its real one changes.
+STATUSES_FILE = ACTIVE_FILE.with_name("statuses.json" if ACTIVE_FILE.name == "active.json" else "statuses-" + ACTIVE_FILE.name)
 PLACES_FILE = ACTIVE_FILE.with_name("places.json" if ACTIVE_FILE.name == "active.json" else "places-" + ACTIVE_FILE.name)
 SETTINGS_FILE = ACTIVE_FILE.with_name("settings.json" if ACTIVE_FILE.name == "active.json" else "settings-" + ACTIVE_FILE.name)
 SHOW_FOR = 48 * 60 * 60      # the page only looks at sessions active this recently; search finds the rest
+PAUSED_FOR = 8 * 24 * 60 * 60   # but one paused by a limit stays until a day after the reset, up to a week away
 DISMISS_KEEP = 10 * 60       # a Mac warning you closed can come back once it has been fine this long
 INACTIVE_FOR = 60 * 60       # and once finished, only this long after you last opened or used them
 MAX_FOUND = 50               # search results to show, best first
@@ -247,6 +250,7 @@ def short_name(title):
 
 
 READY = "Ready to continue"           # the label once the limit that paused a session has reset
+HELD_UP = "May be waiting for your OK to use a tool"
 
 
 class Session:
@@ -396,7 +400,7 @@ class Session:
         age = now - self.last_active
         if self.paused:
             resets = self.pause_ends()
-            if (resets and now < resets) or age < DAY:
+            if now < resets + DAY or age < DAY:       # a weekly limit can pause it for days
                 limit = (self.paused["limit"] + " limit") if self.paused["limit"] else "usage limit"
                 if resets and now < resets:
                     reason = f"Paused until your {limit} resets {when_text(resets, now)}"
@@ -418,7 +422,7 @@ class Session:
             return "needs", "Needs you", tidy("Claude Code says: " + live_status, 80), True
         if live_status == "busy":
             if self.seems_held_up(now):
-                return "needs", "Needs you", "May be waiting for your OK to use a tool", True
+                return "needs", "Needs you", HELD_UP, True
             return "working", "Working", "Claude Code reports it as busy", False
         if not live_status and self.turn_open and age < QUIET_AFTER:
             return "working", "Working", "Active in the last moments", True
@@ -895,6 +899,83 @@ def choose_project(request):
     return {}
 
 
+# ---------- a status you set yourself ----------
+
+STATUSES = {"needs": "Needs you", "working": "Working", "done": "Finished", "paused": "Paused"}
+
+
+def real_state(card):
+    """What has to stay the same for your own status to stay. Another request is a change too."""
+    return [card["group"], card["label"], card["reason"] if card["group"] == "needs" else ""]
+
+
+def read_statuses():
+    """session id -> {"to", "was", "active", "at"}: your status, the real one at the time, and when."""
+    try:
+        saved = json.loads(STATUSES_FILE.read_bytes())
+    except FileNotFoundError:
+        return {}
+    if not isinstance(saved, dict):
+        raise ValueError("not a list of statuses")
+    return {i: {"to": s["to"], "was": s.get("was"), "active": saved_number(s.get("active")) or 0, "at": saved_number(s.get("at")) or 0}
+            for i, s in saved.items() if SESSION_ID.fullmatch(i) and isinstance(s, dict) and s.get("to") in STATUSES}
+
+
+def statuses_now():
+    """The same, under each session's newest id. Empty if the file can't be read."""
+    try:
+        return {newest_id(i): status for i, status in read_statuses().items()}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def still_set(card, status):
+    """Whether the real status is what it was when you set yours. Something new in a session that wasn't
+    working means it worked in between, even if it was too quick to see."""
+    return (status["was"] == real_state(card)
+            and (card["group"] == "working" or (card["lastActive"] or 0) <= status["active"]))
+
+
+def as_you_set(card, status):
+    """The card with your own status on it, if there is one and it still holds."""
+    if not status or not still_set(card, status):
+        return card
+    return dict(card, group=status["to"], label=STATUSES[status["to"]], guess=False, question="", resets=None,
+                reason=f"You set this yourself. It goes back when the real status changes from “{card['label']}”",
+                byYou={"real": card["label"], "at": status["at"]})
+
+
+def forget_statuses(ids):
+    """Drops the ones that are over, so they can't come back when the real status does. With scan_lock held."""
+    try:
+        write_ids(STATUSES_FILE, {i: status for i, status in read_statuses().items() if newest_id(i) not in ids})
+    except (OSError, ValueError, RecursionError):
+        pass                          # the next look tries again
+
+
+def choose_status(request):
+    """Gives a session a status of your choice until its real one changes, or the real one back right away."""
+    session_id, to = as_text(request.get("id")), as_text(request.get("status"))
+    path = find_session(session_id)
+    if not path:
+        raise Refused("That session can’t be found.")
+    if to and to not in STATUSES:
+        raise Refused("That isn’t a status.")
+    with scan_lock:
+        session = sessions.get(path) or Session(path)
+        try:
+            session.update()
+            ask_log.update()
+            card = session.card(running_sessions()[0].get(session_id), time.time())
+            saved = {i: status for i, status in read_statuses().items() if newest_id(i) != newest_id(session_id)}
+            if to:
+                saved[session_id] = {"to": to, "was": real_state(card), "active": card["lastActive"] or 0, "at": time.time()}
+            write_ids(STATUSES_FILE, saved)
+        except (OSError, ValueError, RecursionError):
+            raise Refused("Its status couldn’t be saved. Check statuses.json in the dashboard’s folder.")
+    return {}
+
+
 # ---------- work that isn't on GitHub yet ----------
 
 repos = {}                            # folder -> {"top", "branch", "commits", "files"}, or None without a GitHub repo
@@ -1019,7 +1100,7 @@ def mark_unpushed(cards):
         repo = repos.get(folder_of(card))
         if repo and repo["top"] not in seen:
             seen.add(repo["top"])
-            if card["group"] != "working" and (repo["commits"] or repo["files"]):
+            if card["group"] != "working" and card.get("byYou", {}).get("real") != "Working" and (repo["commits"] or repo["files"]):
                 card["unpushed"] = {key: repo[key] for key in ("branch", "commits", "files")}
 
 
@@ -1164,8 +1245,10 @@ def scan(for_page=True):
         # So are the ones you put somewhere yourself, or just opened, however old they are.
         places = places_now()
         chosen = {i for i, place in places.items() if place["to"] != "archived"}
+        statuses, over = statuses_now(), set()
+        chosen.update(statuses)
         chosen.update(i for i, when in opened_at.items() if now - when < INACTIVE_FOR)
-        keep = {path for changed, path in files if now - changed < SHOW_FOR or path.stem in live or path.stem in chosen}
+        keep = {path for changed, path in files if now - changed < PAUSED_FOR or path.stem in live or path.stem in chosen}
         ask_log.update()
         for old in set(sessions) - keep:
             del sessions[old]
@@ -1178,9 +1261,15 @@ def scan(for_page=True):
             if not session.last_active:
                 continue
             card = session.card(live.get(path.stem), now)
+            if path.stem in statuses and not still_set(card, statuses[path.stem]):
+                over.add(path.stem)
             waiting = path.stem in live and card["group"] == "needs" and not card["guess"]
-            if now - session.last_active < SHOW_FOR or waiting or path.stem in chosen:
+            paused = card["group"] == "paused" or card["label"] == READY
+            if now - session.last_active < SHOW_FOR or waiting or paused or path.stem in chosen:
                 cards.append(card)
+        if over:
+            forget_statuses(over)
+            statuses = {i: status for i, status in statuses.items() if i not in over}
         tell_apart(cards)
         order = {"needs": 0, "working": 1, "paused": 2, "done": 3}
         cards.sort(key=lambda c: (order[c["group"]], -c["lastActive"]))
@@ -1199,9 +1288,12 @@ def scan(for_page=True):
                     pass
             active = add_prompted(moved, now)
         if not for_page:
+            # Notifications and the history go by the real statuses, but one you set yourself needs no notification.
             return {"sessions": cards, "open": len(live),
-                    "quiet": {card["id"] for card in cards if stays_quiet(card, places.get(card["id"]), active)}}
+                    "quiet": {card["id"] for card in cards if card["id"] in statuses or stays_quiet(card, places.get(card["id"]), active)}}
         new = new_sessions([path for _, path in files], active, now)
+        cards = [as_you_set(card, statuses.get(card["id"])) for card in cards]
+        cards.sort(key=lambda c: (order[c["group"]], -c["lastActive"]))
         cards = [card for card in cards if listed(card, places.get(card["id"]), active, new, now)]
         mark_unpushed(cards)
         return {"theme": app_theme(), "usage": current_usage(), "mac": open_warnings(current_mac(len(live))),
@@ -1221,9 +1313,11 @@ def stays_quiet(card, place, active):
     """Whether you put a session away and nothing new has come up since. In an archived one, only a
     question or request that's really waiting for you counts, not a best guess."""
     to = where_you_put(card["id"], place, active)
-    if to not in ("inactive", "archived"):
+    if to not in ("inactive", "archived") or "byYou" in card:
         return False
-    return card["lastActive"] <= place["at"] or (to == "archived" and card["guess"])
+    # The guess that it's held up comes a while after the last activity, so it can be news even so.
+    since = card["lastActive"] + (APPROVAL_WAIT if card["reason"] == HELD_UP else 0)
+    return since <= place["at"] or (to == "archived" and card["guess"])
 
 
 def listed(card, place, active, new, now):
@@ -1234,7 +1328,7 @@ def listed(card, place, active, new, now):
         # It comes back when you write in it (that puts it in Active), or when it needs you for something new.
         return card["group"] == "needs" and not card["quiet"]
     return (to in ("active", "inactive") or card["group"] != "done" or card["label"] == READY or card["id"] in new
-            or now - max(card["lastActive"], opened_at.get(card["id"], 0)) < INACTIVE_FOR)
+            or now - max(card["lastActive"], opened_at.get(card["id"], 0), card.get("byYou", {}).get("at", 0)) < INACTIVE_FOR)
 
 
 def tell_apart(cards):
@@ -1307,7 +1401,7 @@ def search(query):
             update_app_ids()
             ask_log.update()
             texts = {path.stem: book for path, book in library.items()}
-            places = places_now()
+            places, statuses = places_now(), statuses_now()
             try:
                 active = read_ids(ACTIVE_FILE) or []
             except (OSError, ValueError, RecursionError):
@@ -1329,6 +1423,7 @@ def search(query):
                     continue
                 # Best first: the title matches, then the exact phrase, then the words anywhere.
                 rank = 0 if all(w in title for w in words) else 1 if phrase in about or phrase in said else 2
+                card = as_you_set(card, statuses.get(path.stem))
                 card["match"] = excerpt(book["texts"], words, phrase)
                 card["place"] = where_you_put(path.stem, places.get(path.stem), active)
                 matches.append((rank, -card["lastActive"], card))
@@ -1891,7 +1986,8 @@ def conversation(session_id, known_size):
         update_app_ids()
         ask_log.update()
         live = running_sessions()[0].get(session_id)
-        answer.update(card=session.card(live, time.time()), size=path.stat().st_size)
+        card = as_you_set(session.card(live, time.time()), statuses_now().get(session_id))
+        answer.update(card=card, size=path.stat().st_size)
     if str(answer["size"]) != known_size:
         answer["messages"] = read_conversation(path)
     return answer
@@ -2665,7 +2761,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Type") != "application/json"):
             return self.reply(403, "text/plain", b"Forbidden")
         action = {"/api/open": open_in_app,
-                  "/api/active": move_active, "/api/archive": archive, "/api/dismiss": dismiss_warning, "/api/refresh": check_now, "/api/notifications": switch_notifications, "/api/known": dismiss_new, "/api/note": save_note, "/api/project": choose_project, "/api/push": push_project, "/api/history": open_history}.get(self.path)
+                  "/api/active": move_active, "/api/archive": archive, "/api/dismiss": dismiss_warning, "/api/refresh": check_now, "/api/notifications": switch_notifications, "/api/known": dismiss_new, "/api/note": save_note, "/api/project": choose_project, "/api/status": choose_status, "/api/push": push_project, "/api/history": open_history}.get(self.path)
         if not action:
             return self.reply(404, "text/plain", b"Not found")
         try:
