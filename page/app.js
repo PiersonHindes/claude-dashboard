@@ -186,7 +186,11 @@ function drawUsage() {
 
 // ---------- countdown to the next reset ----------
 
-const CLOCKS = { "5-hour": { label: "Refill in", length: 5 * 3600 }, Weekly: { label: "Weekly reset in", length: 7 * 86400 } };
+// A clock only shows when less than `under` percent of that limit is left.
+const CLOCKS = {
+  "5-hour": { label: "Refill in", length: 5 * 3600, under: 10 },
+  Weekly: { label: "Weekly reset in", length: 7 * 86400, under: 5 },
+};
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function shape(tag, attributes = {}, className = "") {
@@ -256,7 +260,9 @@ setInterval(() => document.querySelectorAll(".clock").forEach(tickClock), 1000);
 function drawClocks() {
   const limits = (usage?.limits ?? []).filter((limit) => CLOCKS[limit.name] && limit.resets);
   $("reset").hidden = !limits.length || away();
-  sync($("clocks"), limits, (limit) => limit.name, clock);
+  const low = limits.filter((limit) => 100 - limit.percent < CLOCKS[limit.name].under);
+  $("clocks").hidden = !low.length;
+  sync($("clocks"), low, (limit) => limit.name, clock);
 }
 
 // ---------- what got done this window ----------

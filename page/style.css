@@ -208,7 +208,7 @@ button { cursor: pointer; }
 /* In a narrow pane both clocks share one row. The rest is in the tooltip. */
 @media (max-width: 560px) {
   #reset { margin-top: 10px; }
-  #clocks { grid-template-columns: 1fr 1fr; gap: 8px; }
+  #clocks { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
   .clock { gap: 9px; padding: 6px 8px; border-radius: 10px; }
   .ring { width: 26px; height: 26px; }
   .digits { font-size: 15px; line-height: 1.3; }

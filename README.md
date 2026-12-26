@@ -35,7 +35,8 @@ Checking doesn't use any of your limit.
 
 ## Countdown to the reset
 
-Under the usage bars, two clocks count down to your next 5-hour and weekly reset. The ring fills as the window goes by,
+When a limit is nearly used up, a clock under the usage bars counts down to its reset. The 5-hour one shows when less than 10% is left,
+and the weekly one when less than 5% is left. To change that, edit `CLOCKS` in `page/app.js`. The ring fills as the window goes by,
 and the color follows how much you've used: blue is fine, orange is getting close, red is nearly out, and dark blue means you're out until the reset.
 
 Press **What got done this window** to see, for the current 5 hours or the current week:
