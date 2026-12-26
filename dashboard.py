@@ -46,7 +46,9 @@ KNOWN_FILE = ACTIVE_FILE.with_name("known.json" if ACTIVE_FILE.name == "active.j
 NOTES_FILE = ACTIVE_FILE.with_name("notes.json" if ACTIVE_FILE.name == "active.json" else "notes-" + ACTIVE_FILE.name)
 
 PLACES_FILE = ACTIVE_FILE.with_name("places.json" if ACTIVE_FILE.name == "active.json" else "places-" + ACTIVE_FILE.name)
+SETTINGS_FILE = ACTIVE_FILE.with_name("settings.json" if ACTIVE_FILE.name == "active.json" else "settings-" + ACTIVE_FILE.name)
 SHOW_FOR = 48 * 60 * 60      # the page only looks at sessions active this recently; search finds the rest
+DISMISS_KEEP = 10 * 60       # a Mac warning you closed can come back once it has been fine this long
 INACTIVE_FOR = 60 * 60       # and once finished, only this long after you last opened or used them
 MAX_FOUND = 50               # search results to show, best first
 PREVIEW_CHARS = 280
@@ -694,6 +696,72 @@ def dismiss_new(request):
     return {}
 
 
+# ---------- your settings ----------
+
+settings_lock = threading.Lock()
+
+
+def read_settings():
+    try:
+        saved = as_dict(json.loads(SETTINGS_FILE.read_bytes()))
+    except (OSError, ValueError, RecursionError):
+        saved = {}
+    kinds = saved.get("dismissed")
+    return {"notifications": saved.get("notifications") is not False,
+            "dismissed": [k for k in kinds if isinstance(k, str)] if isinstance(kinds, list) else []}
+
+
+settings = read_settings()
+dismissed = {kind: time.time() for kind in settings["dismissed"]}     # Mac warning you closed -> when it was last true
+
+
+def save_settings():
+    settings["dismissed"] = sorted(dismissed)
+    write_ids(SETTINGS_FILE, settings)
+
+
+def switch_notifications(request):
+    if not isinstance(request.get("on"), bool):
+        raise Refused("That request couldn’t be read.")
+    with settings_lock:
+        before, settings["notifications"] = settings["notifications"], request["on"]
+        try:
+            save_settings()
+        except OSError:
+            settings["notifications"] = before
+            raise Refused("That couldn’t be saved.")
+    return {}
+
+
+def dismiss_warning(request):
+    """Closes a warning about your Mac until that problem has gone away and comes back."""
+    kind = as_text(request.get("kind"))
+    with settings_lock:
+        if kind not in warned:
+            return {}                 # it's gone already
+        dismissed[kind] = time.time()
+        try:
+            save_settings()
+        except OSError:
+            pass                      # it stays closed until the dashboard restarts
+    return {}
+
+
+def still_dismissed(found, now):
+    """The warnings to leave out. One that's been fine for a while is forgotten, so it can warn you again."""
+    with settings_lock:
+        dismissed.update((kind, now) for kind in found if kind in dismissed)
+        over = [kind for kind, last in dismissed.items() if now - last > DISMISS_KEEP]
+        for kind in over:
+            del dismissed[kind]
+        if over:
+            try:
+                save_settings()
+            except OSError:
+                pass
+        return set(dismissed)
+
+
 # ---------- where you put sessions ----------
 
 def read_places():
@@ -823,7 +891,7 @@ def check_repo(folder):
             return None
         top = ask_git(folder, "rev-parse", "--show-toplevel").rstrip("\n")
         # The dashboard's own lists change all the time, and aren't work.
-        own = {str(ACTIVE_FILE), str(KNOWN_FILE), str(PLACES_FILE)}
+        own = {str(ACTIVE_FILE), str(KNOWN_FILE), str(PLACES_FILE), str(SETTINGS_FILE)}
         changed = [line[3:] for line in ask_git(top, "status", "--porcelain", "-z").split("\0") if line[2:3] == " "]
         return {"top": top, "branch": ask_git(top, "branch", "--show-current").strip(),
                 "commits": int(ask_git(top, "rev-list", "--count", "HEAD", "--not", "--remotes")),
@@ -1109,7 +1177,8 @@ def scan(for_page=True):
         new = new_sessions([path for _, path in files], active, now)
         cards = [card for card in cards if listed(card, places.get(card["id"]), active, new, now)]
         mark_unpushed(cards)
-        return {"theme": app_theme(), "usage": current_usage(), "mac": current_mac(len(live)),
+        return {"theme": app_theme(), "usage": current_usage(), "mac": open_warnings(current_mac(len(live))),
+                "notifications": settings["notifications"],
                 "sessions": cards, "active": active,
                 "focused": next((i for i, app_id in app_ids.items() if app_id == ask_log.focused), ""),
                 "new": new, "hidden": len(files) - len(cards)}
@@ -1676,7 +1745,8 @@ def watch():
             now = scan(for_page=False)
             due = due_notices(now["sessions"], seen, first)
             first = False
-            notify(due)
+            if settings["notifications"]:
+                notify(due)
         except Exception as error:    # one bad check mustn't end the notifications
             print("Notification check failed:", type(error).__name__, flush=True)
         else:
@@ -2355,6 +2425,11 @@ def rate(value, *points):
     return LEVELS[sum(value >= point for point in points)]
 
 
+def open_warnings(shown):
+    """What the page shows about your Mac, without a warning you closed since it was measured."""
+    return {**shown, "warnings": [w for w in shown.get("warnings", []) if w["kind"] not in dismissed]}
+
+
 def steady_warnings(found, now):
     """At most one warning for each kind of problem, without the ones that come and go."""
     shown = lambda w: w["last"] - w["first"] >= WARN_AFTER
@@ -2365,7 +2440,8 @@ def steady_warnings(found, now):
     for kind, text in found.items():
         first = warned[kind]["first"] if kind in warned else now
         warned[kind] = {"text": text, "first": first, "last": now}
-    return [{"kind": k, "text": w["text"]} for k, w in warned.items() if shown(w)]
+    closed = still_dismissed(found, now)
+    return [{"kind": k, "text": w["text"]} for k, w in warned.items() if shown(w) and k not in closed]
 
 
 def read_mac(open_sessions):
@@ -2543,7 +2619,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Type") != "application/json"):
             return self.reply(403, "text/plain", b"Forbidden")
         action = {"/api/open": open_in_app,
-                  "/api/active": move_active, "/api/archive": archive, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
+                  "/api/active": move_active, "/api/archive": archive, "/api/dismiss": dismiss_warning, "/api/notifications": switch_notifications, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
         if not action:
             return self.reply(404, "text/plain", b"Not found")
         try:

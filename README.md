@@ -83,6 +83,7 @@ To change the temperature points, edit `TEMP_POINTS` near the top of `dashboard.
 
 One message for each problem appears if memory runs short, the Mac gets hot, the battery drops to 20% or less than 25 GB of disk is left.
 It has to last 10 seconds first, so quick spikes don't set it off.
+Press **×** on one to dismiss it. It stays away until the problem has been gone for 10 minutes and then comes back.
 It's read every few seconds while the page is open, once a minute otherwise, and stays on your Mac.
 
 ## Saved history
@@ -171,7 +172,8 @@ Your Mac shows a notification when a session needs you: a question, a request fo
 Click it to open that session. You get one per request, and the page can be closed, as long as the dashboard is running.
 Best guesses have to last about 10 seconds first.
 The first time, macOS asks whether to allow them. To change that later: System Settings > Notifications > Claude Dashboard.
-The Claude app has its own notifications too, so you may see two for one request while Claude is in the background.
+To turn them off, use the **Mac notifications** switch at the bottom of the page. The page still shows what needs you.
+The Claude app has its own notifications too, which the switch doesn't change, so you may see two for one request while Claude is in the background.
 
 ## The Active section
 
@@ -244,6 +246,7 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - `active.json`: remembers which sessions are in Active (ids only)
 - `history/`: the saved measurements
 - `notes.json`: your notes on sessions
+- `settings.json`: whether notifications are on, and which Mac warnings you dismissed
 - `places.json`: which sessions you moved or archived (ids only)
 - `known.json`: remembers which sessions you've already been asked about (ids only)
 - `app/`: builds the Claude Dashboard app (its window is `window.swift`) and its notification helper, which live in the Applications folder inside your home folder

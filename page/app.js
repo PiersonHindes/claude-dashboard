@@ -170,11 +170,42 @@ function macTile(item) {
   return box;
 }
 
+function macWarning({ kind, text }) {
+  const box = make("div", "mac-warning");
+  const close = make("button", "", "×");
+  close.type = "button";
+  close.title = "Dismiss. It only comes back if the problem goes away and returns.";
+  close.setAttribute("aria-label", "Dismiss this warning");
+  close.addEventListener("click", async () => {
+    try {
+      await post("/api/dismiss", { kind });
+      refresh();
+    } catch { /* it stays, so you can try again */ }
+  });
+  box.append(make("p", "", text), close);
+  return box;
+}
+
+// Turns the dashboard's own Mac notifications on or off.
+function drawNotify(on) {
+  $("notify").setAttribute("aria-checked", on);
+  setText($("notify-problem"), "");
+}
+$("notify").addEventListener("click", async () => {
+  const on = $("notify").getAttribute("aria-checked") !== "true";
+  try {
+    await post("/api/notifications", { on });
+    drawNotify(on);
+  } catch (problem) {
+    setText($("notify-problem"), problem.message || "That couldn’t be saved.");
+  }
+});
+
 function drawMac(mac) {
   // A warning takes up room, so hold on to what you're looking at when one comes or goes.
   keepPlace("main:not([hidden]) .card", () => {
     $("mac").hidden = !mac.tiles.length;
-    sync($("mac-warnings"), mac.warnings, (warning) => warning.kind, (warning) => make("p", "", warning.text));
+    sync($("mac-warnings"), mac.warnings, (warning) => warning.kind, macWarning);
     sync($("mac-bars"), mac.tiles, (item) => item.name, macBar);
     sync($("mac-tiles"), mac.tiles, (item) => item.name, macTile);
     setText($("mac-top"), mac.top.length ? "Using the most memory: " + mac.top.map((app) =>
@@ -1480,6 +1511,7 @@ async function refresh() {
         useTheme(data.theme);
         usage = data.usage;
         drawMac(data.mac);
+        drawNotify(data.notifications);
         drawList(data);
         lastList = text;
       }
