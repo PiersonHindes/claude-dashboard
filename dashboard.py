@@ -42,6 +42,8 @@ ACTIVE_FILE = Path(os.environ.get("DASHBOARD_ACTIVE_FILE", str(PAGE.parent / "ac
 HISTORY = Path(os.environ.get("DASHBOARD_HISTORY_DIR", str(ACTIVE_FILE.parent / "history")))
 # Sessions you've already been asked about, so only fresh ones are marked as new.
 KNOWN_FILE = ACTIVE_FILE.with_name("known.json" if ACTIVE_FILE.name == "active.json" else "known-" + ACTIVE_FILE.name)
+# Your notes on sessions. They stay on this Mac: git is told to leave this file out.
+NOTES_FILE = ACTIVE_FILE.with_name("notes.json" if ACTIVE_FILE.name == "active.json" else "notes-" + ACTIVE_FILE.name)
 
 SHOW_FOR = 48 * 60 * 60      # the page lists sessions active this recently; search finds the rest
 MAX_FOUND = 50               # search results to show, best first
@@ -58,6 +60,10 @@ LOW_DISK = 25                # GB
 TEMP_POINTS = (80, 90, 100)  # °C (176, 194 and 212 °F) where the Temp bar turns yellow, orange and red
 TEMP_BAR = (30, 110)         # °C at the left and right end of the Temp bar
 USAGE_EVERY = 60             # seconds between checks of your plan usage, while the page is open
+
+REPOS_EVERY = 30             # seconds between checks for work that isn't on GitHub yet
+MAX_NOTE = 200               # characters in a note on a session
+DAY_STARTS = 5               # the daily recap's days begin at 5 AM, so a late night counts as the same day
 
 MAX_REQUEST = 10_000         # bytes the page may send at once
 
@@ -480,6 +486,7 @@ class Session:
             "resets": self.pause_ends() or None if group == "paused" else None,
             "summary": self.summary(),
             "inApp": self.path.stem in app_ids,
+            "note": note_for(self.path.stem),
             "tokens": {"new": new, "reread": reread, "written": written} if self.usage else None,
         }
 
@@ -681,6 +688,192 @@ def dismiss_new(request):
     return {}
 
 
+# ---------- your notes on sessions ----------
+
+notes = {}                            # session id -> your note
+notes_read = {"changed": None}
+
+
+def read_notes():
+    """Reads the notes again if the file changed."""
+    try:
+        changed = NOTES_FILE.stat().st_mtime_ns
+        if changed != notes_read["changed"]:
+            saved = json.loads(NOTES_FILE.read_bytes())
+            if not isinstance(saved, dict):
+                raise ValueError("not a list of notes")
+            notes.clear()
+            notes.update((i, text) for i, text in saved.items() if SESSION_ID.fullmatch(i) and isinstance(text, str))
+            notes_read["changed"] = changed
+    except FileNotFoundError:
+        notes.clear()
+        notes_read["changed"] = None
+
+
+def newest_id(session_id):
+    """The session's id now, if it moved on to a newer file since."""
+    for _ in range(20):
+        if session_id not in replaced:
+            break
+        session_id = replaced[session_id]
+    return session_id
+
+
+def note_for(session_id):
+    try:
+        read_notes()
+    except (OSError, ValueError, RecursionError):
+        pass                          # keep showing what was read before
+    return notes.get(session_id) or next((text for i, text in notes.items() if newest_id(i) == session_id), "")
+
+
+def save_note(request):
+    session_id, text = as_text(request.get("id")), " ".join(as_text(request.get("text")).split())
+    if not find_session(session_id):
+        raise Refused("That session can’t be found.")
+    if len(text) > MAX_NOTE:
+        raise Refused(f"A note can be up to {MAX_NOTE} characters.")
+    with scan_lock:
+        try:
+            read_notes()              # if the file can't be read, stop here rather than save over it
+            changed = {i: note for i, note in notes.items() if newest_id(i) != newest_id(session_id)}
+            if text:
+                changed[session_id] = text
+            write_ids(NOTES_FILE, changed)
+            notes_read["changed"] = None
+        except (OSError, ValueError, RecursionError):
+            raise Refused("Your note couldn’t be saved. Check notes.json in the dashboard’s folder.")
+    return {}
+
+
+# ---------- work that isn't on GitHub yet ----------
+
+repos = {}                            # folder -> {"top", "branch", "commits", "files"}, or None without a GitHub repo
+repos_checked = {"at": 0}
+
+
+def ask_git(folder, *command):
+    """What git says about a folder. It only looks: it changes nothing, runs none of the
+    project's own programs and doesn't go online."""
+    done = subprocess.run(["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", folder, *command],
+                          capture_output=True, text=True, errors="replace", timeout=10, stdin=subprocess.DEVNULL)
+    if done.returncode:
+        raise ValueError("git could not answer")
+    return done.stdout
+
+
+def check_repo(folder):
+    try:
+        if not os.path.isdir(folder) or not re.search(r"[@/.]github\.com[:/]", ask_git(folder, "remote", "-v")):
+            return None
+        top = ask_git(folder, "rev-parse", "--show-toplevel").rstrip("\n")
+        # The dashboard's own lists change all the time, and aren't work.
+        own = {str(ACTIVE_FILE), str(KNOWN_FILE)}
+        changed = [line[3:] for line in ask_git(top, "status", "--porcelain", "-z").split("\0") if line[2:3] == " "]
+        return {"top": top, "branch": ask_git(top, "branch", "--show-current").strip(),
+                "commits": int(ask_git(top, "rev-list", "--count", "HEAD", "--not", "--remotes")),
+                "files": sum(os.path.join(top, name) not in own for name in changed)}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None                   # not a repo, or one without any commits yet
+
+
+def repo_folder(session_id):
+    """The project folder of a session, looked up here so a request can't name a folder itself."""
+    path = find_session(session_id)
+    if not path:
+        raise Refused("That session can’t be found.")
+    with scan_lock:
+        session = sessions.get(path) or Session(path)
+        session.update()
+        return session.cwd
+
+
+def github_remote(folder):
+    """(remote name, owner/project) of the GitHub copy this project pushes to."""
+    found = dict(re.findall(r"^(\S+)\s+\S*[@/.]github\.com[:/](\S+?)(?:\.git)?/? \(push\)$", ask_git(folder, "remote", "-v"), re.M))
+    name = "origin" if "origin" in found else next(iter(found), "")
+    return name, found.get(name, "")
+
+
+def unpushed_details(session_id):
+    """Exactly what a push would send, read fresh for the box that asks you to confirm."""
+    folder = repo_folder(session_id)
+    repo = check_repo(folder)
+    if not repo:
+        raise Refused("This project has no GitHub repo.")
+    try:
+        titles = ask_git(folder, "log", "-20", "--format=%s", "HEAD", "--not", "--remotes").splitlines()
+        return dict(repo, project=github_remote(folder)[1], titles=[tidy(title, 100) for title in titles],
+                    head=ask_git(folder, "rev-parse", "HEAD").strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise Refused("Git couldn’t read this project.")
+
+
+push_lock = threading.Lock()
+
+
+def push_project(request):
+    """Sends a project's commits to GitHub. Only the page's confirm button asks for this. It never
+    forces, so it can't overwrite anything there, and it never adds files that aren't committed."""
+    session_id = as_text(request.get("id"))
+    if not push_lock.acquire(blocking=False):
+        raise Refused("Another push is still going. Try again in a moment.")
+    try:
+        now, folder = unpushed_details(session_id), repo_folder(session_id)
+        if now["head"] != request.get("head") or now["branch"] != request.get("branch"):
+            raise Refused("This project changed since you opened this box. Close it and look again.")
+        if not now["branch"]:
+            raise Refused("This project isn’t on a branch right now. Ask Claude to push it.")
+        if not now["commits"]:
+            raise Refused("There are no commits to push.")
+        done = subprocess.run(
+            ["/usr/bin/git", "-c", "core.fsmonitor=false", "-C", folder, "push", "--no-force", "--set-upstream",
+             github_remote(folder)[0], f"{now['head']}:refs/heads/{now['branch']}"],
+            capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL,
+            env=dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -o BatchMode=yes", LC_ALL="C"))
+        if done.returncode:
+            said = done.stderr.lower()
+            print("A push failed.", file=sys.stderr, flush=True)
+            raise Refused(
+                "GitHub has newer work on this branch, so nothing was pushed. Ask Claude to pull first."
+                if "fetch first" in said or "non-fast-forward" in said else
+                "This Mac isn’t signed in to GitHub for this project. Ask Claude to push it."
+                if "could not read" in said or "permission denied" in said or "authentication" in said else
+                "GitHub can’t be reached. Check your internet connection."
+                if "could not resolve" in said or "unable to access" in said else
+                "GitHub didn’t accept the push. Ask Claude to push it, so you can see why.")
+        after = check_repo(folder)
+        for known, repo in list(repos.items()):
+            if repo and repo["top"] == now["top"]:
+                repos[known] = after
+        return {"commits": now["commits"], "project": now["project"]}
+    except subprocess.TimeoutExpired:
+        raise Refused("GitHub took too long to answer. Check the mark in a minute to see if it went through.")
+    finally:
+        push_lock.release()
+
+
+def mark_unpushed(cards):
+    """Marks the latest session of each project that has work only on this Mac. While it's
+    still working there always is some, so then it stays unmarked."""
+    folder_of = lambda card: os.path.expanduser(card["folder"])
+    if time.time() - repos_checked["at"] >= REPOS_EVERY:
+        repos_checked["at"] = time.time()
+        folders = {folder_of(card) for card in cards if card["folder"]}
+
+        def check():                  # in the background, so the page never waits
+            for folder in folders:
+                repos[folder] = check_repo(folder)
+        threading.Thread(target=check, daemon=True).start()
+    seen = set()
+    for card in sorted(cards, key=lambda c: -c["lastActive"]):
+        repo = repos.get(folder_of(card))
+        if repo and repo["top"] not in seen:
+            seen.add(repo["top"])
+            if card["group"] != "working" and (repo["commits"] or repo["files"]):
+                card["unpushed"] = {key: repo[key] for key in ("branch", "commits", "files")}
+
+
 def make_room(ids):
     """Drops the session unused for longest from a full Active list, if it's too old to be shown."""
     used = {}
@@ -849,6 +1042,7 @@ def scan(for_page=True):
             active = add_prompted(moved, now)
         if not for_page:
             return {"sessions": cards, "open": len(live)}
+        mark_unpushed(cards)
         return {"theme": app_theme(), "usage": current_usage(), "mac": current_mac(len(live)),
                 "sessions": cards, "active": active,
                 "focused": next((i for i, app_id in app_ids.items() if app_id == ask_log.focused), ""),
@@ -1344,6 +1538,7 @@ def history_page(span_name):
     episodes = stressed_stretches(readings, by_session, spans)
     return {"range": span_name, "start": start, "end": end, "step": step, "theme": app_theme(),
             "usage": current_usage(), "points": points,
+            "projects": usage_by_project(),
             "tempPoints": [in_your_unit(t) for t in TEMP_POINTS], "tempUnit": degrees(0)[-1], "usageLines": usage_points, "episodes": episodes,
             "stressedMinutes": round(sum(e["end"] - e["start"] for e in episodes) / 60),
             "saved": bool(readings)}
@@ -1546,11 +1741,52 @@ def read_limits(answer):
     return limits
 
 
+# How far back to look for how fast you're going, how much of that is needed to judge it, how much
+# sooner than the reset it must run out to be worth saying, and what to round the time to. In seconds.
+PACE = {"5-hour": (60 * 60, 15 * 60, 15 * 60, 10 * 60), "Weekly": (DAY, 6 * 60 * 60, 3 * 60 * 60, 60 * 60)}
+STARTED = time.time()
+
+
+def runs_out(limit, now):
+    """When this limit runs out at the speed you've been going, or None if it lasts until the reset."""
+    name, percent, resets = limit["name"], limit["percent"], limit["resets"]
+    if name not in PACE or not resets or resets <= now or not 20 <= percent < 100:
+        return None
+    look_back, enough, sooner, step = PACE[name]
+    opened_at = resets - WINDOWS[name]
+    earlier = (opened_at, 0)          # every window starts at 0%
+    for when, row in saved_rows("usage", max(opened_at, now - WINDOWS[name]), now):
+        try:
+            same = abs(datetime.strptime(row.get("Resets", ""), "%Y-%m-%d %H:%M:%S").timestamp() - resets) < 600
+        except ValueError:
+            continue
+        used = saved_number(row.get("Used (%)"))
+        if row.get("Limit") == name and same and used is not None and when <= now - enough:
+            if when > now - look_back and earlier[0] > opened_at:
+                break                 # the last one from before that stretch is the place to start
+            earlier = (when, used)
+            if when > now - look_back:
+                break
+    since, before = earlier
+    # A new row is saved when the number changes, so it was still the same when the stretch began.
+    if since < now - look_back and STARTED <= now - look_back:
+        since = now - look_back
+    if percent - before < 5 or now - since < enough:
+        return None
+    end = now + (100 - percent) * (now - since) / (percent - before)
+    showing = any(l["name"] == name and l.get("runsOut") for l in usage["limits"])
+    if end > resets - (0 if showing else sooner):     # once it shows, it doesn't flicker at the edge
+        return None
+    return round(end / step) * step
+
+
 def check_usage():
     try:
         answer = ask_usage()
         limits = read_limits(answer)
         if limits:
+            for limit in limits:
+                limit["runsOut"] = runs_out(limit, time.time())
             usage.update(status="ok", limits=limits)
         elif answer.get("rate_limits_available") is False:
             usage.update(status="none", limits=[])      # an account without plan limits
@@ -1590,6 +1826,10 @@ activities = {}               # file -> Activity, so each look reads only what's
 window_lock = threading.Lock()
 
 
+def work_day(when):
+    return (datetime.fromtimestamp(when) - timedelta(hours=DAY_STARTS)).date()
+
+
 class Activity(Session):
     """A session, plus when each thing in it happened, so any stretch of time can be counted."""
 
@@ -1603,14 +1843,17 @@ class Activity(Session):
         self.edits = {}               # tool id -> (when, file) for each file change Claude asked to make
         self.commits, self.prs = {}, {}
         self.asked = ""               # the last thing you wrote
+        self.recaps, self.says = {}, {}      # day -> Claude's last recap, and the last thing it wrote
         self.said = ""                # the last thing Claude wrote, not counting a note that usage ran out
 
     def read_entry(self, entry):
-        typed, begun = self.last_typed, self.begun
+        typed, begun, recap = self.last_typed, self.begun, self.recap
         super().read_entry(entry)
         kind, when = entry.get("type"), as_time(entry.get("timestamp"))
         if entry.get("isSidechain") is True or not when:
             return
+        if self.recap != recap:
+            self.recaps[work_day(when)] = self.recap
         if self.last_typed > typed or (self.begun and not begun):
             self.typed[as_text(entry.get("uuid")) or str(when)] = when
             if self.last_message and self.last_message["who"] == "You":
@@ -1624,7 +1867,7 @@ class Activity(Session):
             self.tokens_at.setdefault(key, when)
         if key and block_text(blocks).strip() and not self.paused and not self.error:
             self.replied.setdefault(key, when)
-            self.said = block_text(blocks)
+            self.said = self.says[work_day(when)] = block_text(blocks)
         for block in blocks:
             if block.get("type") != "tool_use":
                 continue
@@ -1675,6 +1918,35 @@ def usage_window(request):
         raise Refused("Unknown window.")
     current_usage()
     start, end, sure = window_span(name)
+    done, paused, totals = work_between(start, end)
+    return {"name": name, "start": start, "end": end, "sure": sure, "totals": totals,
+            "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused}
+
+
+def usage_by_project():
+    """Each project's share of this week's tokens, biggest first."""
+    start, end, sure = window_span("Weekly")
+    found, names = Counter(), {}
+    for session in work_between(start, end)[0]:       # most tokens first, so the first names are the biggest
+        found[session["place"]] += session["tokens"]
+        names.setdefault(session["place"], []).append(session["name"])
+    return {"start": start, "sure": sure, "total": sum(found.values()),
+            "list": [{"name": name, "tokens": tokens, "sessions": names[name]} for name, tokens in found.most_common() if tokens]}
+
+
+def daily_recap(days_ago):
+    """What each session got done on one day, going by what Claude already wrote."""
+    days_ago = int(days_ago) if re.fullmatch(r"[0-6]", days_ago) else 0
+    day = work_day(time.time()) - timedelta(days=days_ago)
+    begins = lambda date: datetime(date.year, date.month, date.day, DAY_STARTS).timestamp()
+    start, end = begins(day), begins(day + timedelta(days=1))
+    done, _, totals = work_between(start, end, day)
+    return {"theme": app_theme(), "usage": current_usage(), "ago": days_ago, "start": start, "done": done, "totals": totals}
+
+
+def work_between(start, end, day=None):
+    """What each session did from start to end, most tokens first, which ones are paused, and the totals.
+    With a day, the summaries are what Claude wrote that day."""
     now = time.time()
     with window_lock:
         paths = set()
@@ -1715,9 +1987,16 @@ def usage_window(request):
                 card = activity.card(live.get(path.stem), now) if busy or activity.paused else None
                 if busy:
                     files |= counts["files"]
+                    words = activity.recap or tidy(activity.said)
+                    if day:
+                        newest_first = [activity] + [part for part in parts if part is not activity]
+                        words = (next((p.recaps[day] for p in newest_first if day in p.recaps), "")
+                                 or tidy(next((p.says[day] for p in newest_first if day in p.says), "")))
+                    # A worktree is a second copy of a project, so it counts as that project.
+                    place = os.path.basename(re.sub(r"/\.claude/worktrees/.*", "", activity.cwd)) or card["project"]
                     done.append(dict(counts, files=len(counts["files"]), id=card["id"], inApp=card["inApp"], name=card["name"],
                                      title=card["title"], project=card["project"], label=card["label"],
-                                     group=card["group"], summary=brief(activity.recap or tidy(activity.said))))
+                                     group=card["group"], summary=brief(words), place=place))
                 if card and card["group"] == "paused":
                     paused.append({"id": card["id"], "inApp": card["inApp"], "name": card["name"], "title": card["title"],
                                    "project": card["project"], "reason": card["reason"], "resets": card["resets"],
@@ -1728,8 +2007,7 @@ def usage_window(request):
     totals = {key: sum(d[key] for d in done) for key in ("typed", "replies", "tokens", "commits", "prs")}
     totals.update(sessions=len(done), files=len(files))
     paused.sort(key=lambda p: p["resets"] or 0)
-    return {"name": name, "start": start, "end": end, "sure": sure, "totals": totals,
-            "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused}
+    return done, paused, totals
 
 
 # ---------- how the Mac is doing ----------
@@ -2080,7 +2358,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Type") != "application/json"):
             return self.reply(403, "text/plain", b"Forbidden")
         action = {"/api/open": open_in_app,
-                  "/api/active": move_active, "/api/known": dismiss_new, "/api/history": open_history}.get(self.path)
+                  "/api/active": move_active, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
         if not action:
             return self.reply(404, "text/plain", b"Not found")
         try:
@@ -2105,6 +2383,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply_json(200, scan())
             if path == "/api/history-data":
                 return self.reply_json(200, history_page(parse_qs(query).get("range", [""])[0]))
+            if path == "/api/unpushed":
+                try:
+                    return self.reply_json(200, unpushed_details(parse_qs(query).get("id", [""])[0]))
+                except Refused as reason:
+                    return self.reply_json(400, {"error": str(reason)})
+            if path == "/api/recap":
+                return self.reply_json(200, daily_recap(parse_qs(query).get("ago", [""])[0]))
             if path == "/api/window":
                 try:
                     return self.reply_json(200, usage_window({"name": parse_qs(query).get("name", [""])[0]}))

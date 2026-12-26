@@ -33,6 +33,9 @@ The bars at the top show how much of your 5-hour and weekly limits you've used a
 with the same numbers as the Claude app. They're checked about once a minute while the page is open, and every 10 minutes otherwise.
 Checking doesn't use any of your limit.
 
+If you're on track to run out before the reset, a yellow line under the bars says roughly when.
+It goes by the last hour for the 5-hour limit and the last day for the weekly one, and it's an estimate: it moves as you speed up or slow down.
+
 ## Countdown to the reset
 
 When a limit is nearly used up, a clock under the usage bars counts down to its reset. The 5-hour one shows when less than 10% is left,
@@ -92,7 +95,10 @@ Nothing is deleted automatically. A month takes around 5 MB, and you can delete 
 
 ## The history page
 
-**Open history** shows the last 6 hours, 24 hours, 7 days or 30 days as graphs:
+**Open history** starts with **Where your usage went**: each project's share of this week's tokens, with its biggest sessions.
+Tokens are a good guide to what uses up your limit, but not an exact match. Sessions are counted under the folder they started in.
+
+Below that, it shows the last 6 hours, 24 hours, 7 days or 30 days as graphs:
 
 - **Stress**: one strip that's green when your Mac was fine, orange when it was stressed and red when it was very stressed.
   Stressed means memory pressure was High, the processor was over 70%, the Mac was warm, or Claude was using 40% of the memory.
@@ -106,6 +112,26 @@ and which sessions were working. On the longer ranges, each point is the busiest
 Below the graphs, **When your Mac was stressed** lists each stretch that lasted more than a minute, newest first,
 with what likely caused it and which sessions were working then. Click a time to see that stretch on the graphs.
 Gaps in the graphs are times the dashboard wasn't running. **Show the saved files in Finder** opens the folder.
+
+## Daily recap
+
+**Daily recap**, at the bottom of the page, lists what each session got done on a day, for today and the six days before.
+It uses what Claude already wrote, so it uses none of your limit. A day runs from 5 AM to 5 AM, so a late night stays together.
+
+## Notes
+
+Press **Note** on a card to leave yourself a reminder, like "test the jump next". Click the note to change or delete it.
+Notes stay on this Mac in `notes.json`, which git leaves out.
+
+## Pushing to GitHub
+
+When a project has a GitHub repo and has work that's only on this Mac, its latest session gets a yellow mark once it stops working.
+
+- **Push to GitHub**: there are commits to push. Click it to see where they'd go and what they are. Nothing is sent until you press **Push**.
+  It pushes to the same branch, never forces, and doesn't merge.
+- **Not on GitHub yet**: files changed but aren't committed, so there's nothing to push yet. Ask Claude to commit them.
+
+Projects without a GitHub repo never get a mark. The check runs about every 30 seconds and doesn't go online.
 
 ## Search
 
@@ -178,7 +204,8 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - Conversations show all your messages and Claude's replies. Tool use is shortened to notes like "Used Bash ×3".
 - "Tokens" includes Claude re-reading the conversation at every step, so the total gets big fast.
   Hover over it for the breakdown. Work done by helper agents isn't counted.
-- Only your account on this Mac can open the page. Claude Code asks Anthropic for your usage. Nothing else is sent anywhere.
+- Only your account on this Mac can open the page. Claude Code asks Anthropic for your usage, and commits go to GitHub when you confirm a push.
+  Nothing else is sent anywhere.
 - It uses the same colors as the Claude app, and follows the light or dark setting you use there.
 - The page shows your conversations, so take care when sharing your screen.
 - Claude Code's file format can change in an update. If the page looks wrong afterwards, that's the likely cause.
@@ -188,6 +215,7 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - `dashboard.py`: reads the session files, and serves the page
 - `active.json`: remembers which sessions are in Active (ids only)
 - `history/`: the saved measurements
+- `notes.json`: your notes on sessions
 - `known.json`: remembers which sessions you've already been asked about (ids only)
 - `app/`: builds the Claude Dashboard app (its window is `window.swift`) and its notification helper, which live in the Applications folder inside your home folder
 - `page/`: what you see in the window

@@ -20,6 +20,7 @@
   </div>
   <p id="usage-note" class="meta" hidden></p>
   <div id="usage" aria-label="Plan usage" role="group"></div>
+  <div id="pace" role="status"></div>
   <div id="reset" hidden>
     <div id="clocks" aria-label="Time until your limits reset" role="group"></div>
     <button type="button" id="window-toggle" class="quiet" aria-expanded="false" aria-controls="window">What got done this window</button>
@@ -58,6 +59,9 @@
     <h2>History</h2>
     <div class="tabs" id="hist-ranges" role="group" aria-label="How far back"></div>
   </div>
+  <h3 class="sub" id="spent-title"></h3>
+  <div id="spent"></div>
+  <h3 class="sub">How your Mac did</h3>
   <p id="hist-summary" role="status"></p>
   <div id="hist-charts"></div>
   <p id="hist-detail" class="meta" aria-live="polite"></p>
@@ -68,6 +72,16 @@
     <p id="history-note" class="meta" role="status"></p>
   </div>
 </main>
+<main id="recap-page" hidden>
+  <a class="back meta" href="#">← All sessions</a>
+  <div class="page-head">
+    <h2>Daily recap</h2>
+    <div class="tabs" id="recap-days" role="group" aria-label="Which day"></div>
+  </div>
+  <p id="recap-totals" role="status"></p>
+  <div id="recap-done"></div>
+  <p class="meta note">Made from what Claude already wrote in your sessions, so it uses none of your limit. A day runs from 5 AM to 5 AM, so late nights stay together.</p>
+</main>
 <main id="session" hidden>
   <a class="back meta" href="#">← All sessions</a>
   <div id="session-head"></div>
@@ -76,7 +90,30 @@
 <footer id="footer">
   <p>Updates every few seconds. Rest the mouse on a status to see the reason for it. “Best guess” means it was worked out from recent activity, so it can be wrong.</p>
   <p id="hidden"></p>
-  <a id="history-link" class="quiet" href="#history">Open history</a>
+  <p id="links"><a class="quiet" href="#recap">Daily recap</a><a class="quiet" href="#history">Open history</a></p>
 </footer>
+<dialog id="note-dialog" aria-labelledby="note-title">
+  <form id="note-form">
+    <h2 id="note-title"></h2>
+    <input type="text" id="note-text" aria-label="Your note" placeholder="Like: test the jump next" maxlength="200" autocomplete="off">
+    <p id="note-problem" role="alert"></p>
+    <div class="note-buttons">
+      <button type="button" class="no" id="note-delete">Delete</button>
+      <button type="button" class="no" id="note-cancel">Cancel</button>
+      <button type="submit" class="yes">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="push-dialog" aria-labelledby="push-title">
+  <h2 id="push-title"></h2>
+  <p id="push-where" class="meta"></p>
+  <ul id="push-list"></ul>
+  <p id="push-left" class="meta"></p>
+  <p id="push-problem" role="alert"></p>
+  <div class="note-buttons">
+    <button type="button" class="no" id="push-cancel">Cancel</button>
+    <button type="button" class="yes" id="push-yes">Push</button>
+  </div>
+</dialog>
 </body>
 </html>

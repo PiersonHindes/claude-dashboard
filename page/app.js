@@ -16,7 +16,8 @@ const $ = (id) => document.getElementById(id);
 let lastList = "";
 let open = null;   // the session being read: { id, size, head }
 let historyView = false; // the history page is showing
-const away = () => Boolean(open) || historyView; // the list isn't showing
+let recapView = false; // the daily recap is showing
+const away = () => Boolean(open) || historyView || recapView; // the list isn't showing
 let timer = 0;
 let listScroll = 0; // where the list was, for coming back to it
 
@@ -188,6 +189,18 @@ function drawUsage() {
   $("usage-note").hidden = !notes[usage.status];
   const limits = usage.limits.map((limit) => ({ ...limit, left: limit.resets ? timeLeft(limit.resets) : "" }));
   sync($("usage"), limits, (limit) => limit.name, usageBar);
+  drawPace();
+}
+
+// Only there when you're on track to run out before the reset.
+function drawPace() {
+  const soon = usage.limits.filter((limit) => limit.runsOut && limit.runsOut > Date.now() / 1000 && limit.percent < 100);
+  sync($("pace"), soon.map(({ name, runsOut, resets }) => ({ name, runsOut, resets })), (s) => s.name, (s) => {
+    const when = new Date(s.runsOut * 1000).toLocaleString([], s.name === "Weekly" ? { weekday: "long", hour: "numeric" } : { hour: "numeric", minute: "2-digit" });
+    const line = make("p", "", `At this rate, your ${s.name === "Weekly" ? "weekly" : "5-hour"} limit runs out around ${when}.`);
+    line.title = `Going by how much you’ve used in the last ${s.name === "Weekly" ? "day" : "hour"}.\nIt resets ${new Date(s.resets * 1000).toLocaleString()}.`;
+    return line;
+  });
 }
 
 // ---------- countdown to the next reset ----------
@@ -409,6 +422,102 @@ async function openInClaude(id, note) {
   }
 }
 
+// The mark is a button: it shows what would be sent, and pushes only if you confirm.
+function unpushedMark(s) {
+  const { branch, commits, files } = s.unpushed;
+  const mark = make("button", "quiet unpushed", commits ? "Push to GitHub" : "Not on GitHub yet");
+  mark.type = "button";
+  const what = [commits && plural(commits, "commit"), files && plural(files, "changed file")].filter(Boolean).join(" and ");
+  mark.title = `Only on this Mac: ${what}${branch ? `\nBranch: ${branch}` : ""}`;
+  mark.addEventListener("click", () => askToPush(s));
+  return mark;
+}
+
+let toPush = null; // what the box is showing, and so exactly what Push would send
+async function askToPush(s) {
+  toPush = null;
+  setText($("push-title"), `Checking ${s.project}…`);
+  for (const id of ["push-where", "push-left", "push-problem"]) setText($(id), "");
+  $("push-list").replaceChildren();
+  $("push-yes").hidden = true;
+  setText($("push-cancel"), "Cancel");
+  $("push-dialog").showModal();
+  try {
+    const response = await fetch(`/api/unpushed?id=${s.id}`);
+    const found = await response.json();
+    if (!response.ok) throw new Error(found.error);
+    if (!$("push-dialog").open) return;
+    const { commits, files, titles, branch, project, head } = found;
+    const left = files ? `${plural(files, "changed file")} ${files === 1 ? "isn’t" : "aren’t"} committed yet, so ${files === 1 ? "it" : "they"} can’t be pushed from here. Ask Claude to commit ${files === 1 ? "it" : "them"} first.` : "";
+    setText($("push-left"), left);
+    if (commits && branch) {
+      toPush = { id: s.id, head, branch };
+      setText($("push-title"), `Push ${plural(commits, "commit")} to GitHub?`);
+      setText($("push-where"), `To ${project}, branch ${branch}`);
+      const shown = titles.slice(0, 5);
+      $("push-list").replaceChildren(...shown.map((title) => make("li", "", title)));
+      if (commits > shown.length) $("push-list").append(make("li", "meta", `and ${commits - shown.length} more`));
+      $("push-yes").hidden = $("push-yes").disabled = false;
+    } else {
+      setText($("push-title"), files || commits ? "Not ready to push" : "Everything is on GitHub");
+      if (commits) setText($("push-where"), "This project isn’t on a branch right now. Ask Claude to push it.");
+      setText($("push-cancel"), "Close");
+    }
+  } catch (problem) {
+    setText($("push-title"), "Couldn’t check this project");
+    setText($("push-problem"), problem.message);
+    setText($("push-cancel"), "Close");
+  }
+}
+$("push-cancel").addEventListener("click", () => $("push-dialog").close());
+$("push-yes").addEventListener("click", async () => {
+  if (!toPush) return;
+  const mine = toPush;
+  $("push-yes").disabled = true;
+  setText($("push-problem"), "");
+  setText($("push-title"), "Pushing…");
+  try {
+    const { commits, project } = await post("/api/push", mine);
+    if (toPush !== mine) return;
+    setText($("push-title"), `Pushed ${plural(commits, "commit")} to ${project}`);
+    $("push-yes").hidden = true;
+    setText($("push-where"), "");
+    $("push-list").replaceChildren();
+  } catch (problem) {
+    if (toPush !== mine) return;
+    setText($("push-title"), "Not pushed");
+    setText($("push-problem"), problem.message || "The dashboard didn’t answer.");
+    $("push-yes").hidden = true;
+  }
+  setText($("push-cancel"), "Close");
+  lastList = "";
+  refresh();
+});
+
+// The note box is separate from the cards, so they can keep updating while you type.
+let noteFor = "";
+function editNote(s) {
+  noteFor = s.id;
+  setText($("note-title"), `Note on ${s.name}`);
+  $("note-text").value = s.note;
+  $("note-delete").hidden = !s.note;
+  setText($("note-problem"), "");
+  $("note-dialog").showModal();
+}
+async function saveNote(text) {
+  try {
+    await post("/api/note", { id: noteFor, text });
+    $("note-dialog").close();
+    lastList = lastFound = "";
+    refresh();
+  } catch (problem) {
+    setText($("note-problem"), problem.message || "Your note couldn’t be saved.");
+  }
+}
+$("note-form").addEventListener("submit", (event) => { event.preventDefault(); saveNote($("note-text").value); });
+$("note-delete").addEventListener("click", () => saveNote(""));
+$("note-cancel").addEventListener("click", () => $("note-dialog").close());
+
 function card(s) {
   const box = make("article", `card ${s.group}`);
   box.dataset.group = s.section;
@@ -444,6 +553,13 @@ function card(s) {
     title.prepend(make("span", "badge", "New"), " ");
   }
 
+  if (s.note) {
+    const note = make("button", "note-line", s.note);
+    note.type = "button";
+    note.title = "Your note. Click to change it.";
+    note.addEventListener("click", () => editNote(s));
+    box.append(note);
+  }
   if (s.question) box.append(make("p", "question", s.question));
   if (s.match) {
     const match = make("p", "summary");
@@ -457,10 +573,12 @@ function card(s) {
   }
   const below = make("div", "below");
   if (s.tokens) below.append(tokenText(s.tokens));
+  if (s.unpushed) below.append(unpushedMark(s));
   const actions = make("div", "actions");
   const isActive = s.section === "active";
   const move = quietButton(isActive ? "Remove" : "Add to Active", () => moveCard(s.id, !isActive, "", true));
   if (isActive) move.setAttribute("aria-label", "Remove from Active");
+  if (!s.note) actions.append(quietButton("Note", () => editNote(s)));
   if (!isNew && s.section !== "found") actions.append(move);
   below.append(actions);
   box.append(below);
@@ -1081,8 +1199,31 @@ function episodeItem(episode) {
   return box;
 }
 
+const SPENT_ROWS = 6;
+function drawSpent({ list, total, start, sure }) {
+  setText($("spent-title"), `Where your usage went ${sure ? `since ${atTime(start)}, when your week began` : "in the last 7 days"}`);
+  const rows = list.slice(0, SPENT_ROWS);
+  const rest = list.slice(SPENT_ROWS);
+  if (rest.length) rows.push({ name: "Everything else", tokens: rest.reduce((sum, p) => sum + p.tokens, 0), sessions: rest.map((p) => p.name) });
+  sync($("spent"), rows.length ? rows.map((p) => ({ ...p, total })) : [{ name: "" }], (p) => p.name, (p) => {
+    if (!p.name) return make("p", "meta", "Nothing yet this week.");
+    const box = make("div", "spent-row");
+    const top = make("p");
+    const share = (100 * p.tokens) / p.total;
+    top.append(make("strong", "", p.name), make("span", "meta", `${share < 1 ? "under 1" : Math.round(share)}% · ${short(p.tokens)} tokens`));
+    const track = make("div", "track");
+    const fill = make("div");
+    fill.style.width = `${Math.max(1, share)}%`;
+    track.append(fill);
+    const more = p.sessions.length - 3;
+    box.append(top, track, make("p", "meta", p.sessions.slice(0, 3).join(", ") + (more > 0 ? ` and ${more} more` : "")));
+    return box;
+  });
+}
+
 function drawHistory(data) {
   hist = data;
+  drawSpent(data.projects);
   CHART.w = Math.min(900, Math.max(300, $("hist-charts").clientWidth || 700));
   cursors = [];
   picks = [];
@@ -1137,6 +1278,42 @@ async function refreshHistory() {
   }
 }
 
+// ---------- the daily recap ----------
+
+let recapAgo = 0;
+let recapAt = 0;
+let recapShown = "";
+
+function drawRecapDays() {
+  $("recap-days").replaceChildren(...[0, 1, 2, 3, 4, 5, 6].map((ago) => {
+    const day = new Date(Date.now() - 5 * 3600000); // days begin at 5 AM
+    day.setDate(day.getDate() - ago);
+    const tab = make("button", "tab", ago === 0 ? "Today" : ago === 1 ? "Yesterday" : day.toLocaleDateString([], { weekday: "short" }));
+    tab.type = "button";
+    tab.title = day.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+    tab.setAttribute("aria-pressed", ago === recapAgo);
+    tab.addEventListener("click", () => { recapAgo = ago; recapAt = 0; drawRecapDays(); refresh(); });
+    return tab;
+  }));
+}
+
+async function refreshRecap() {
+  if (Date.now() - recapAt < 30000) return;
+  recapAt = Date.now();
+  const ago = recapAgo;
+  const text = await load(`/api/recap?ago=${ago}`);
+  if (!recapView || ago !== recapAgo || !text) return;
+  const data = JSON.parse(text);
+  useTheme(data.theme);
+  usage = data.usage;
+  if (recapShown === text) return;
+  recapShown = text;
+  const t = data.totals;
+  setText($("recap-totals"), t.sessions ? [plural(t.sessions, "session"), plural(t.typed, "message") + " from you",
+    `${short(t.tokens)} tokens`, t.commits ? plural(t.commits, "commit") : ""].filter(Boolean).join(" · ") : "Nothing that day.");
+  sync($("recap-done"), data.done, (d) => d.id, doneItem);
+}
+
 // ---------- keeping the page up to date ----------
 
 async function load(path) {
@@ -1154,6 +1331,8 @@ async function refresh() {
   try {
     if (historyView) {
       await refreshHistory();
+    } else if (recapView) {
+      await refreshRecap();
     } else if (current) {
       const text = await load(`/api/session?id=${current.id}&size=${current.size ?? ""}`);
       if (open !== current) return;
@@ -1184,6 +1363,7 @@ async function refresh() {
     blinkTogether();
     document.querySelectorAll("time").forEach((t) => setText(t, ago(Number(t.dataset.at))));
   } catch {
+    if (recapView) recapAt = 0; // try again at the next update
     if (open !== current || historyView) {
       if (historyView) setText($("hist-summary"), "The history can’t be read right now. Is the dashboard still running?");
       if (open !== current) return;
@@ -1202,13 +1382,18 @@ function route() {
   if (!away()) listScroll = scrollY;
   open = /^[0-9a-f-]{36}$/.test(id) ? { id, size: null } : null;
   historyView = id === "history";
+  recapView = id === "recap";
   $("footer").hidden = $("mac-box").hidden = $("find").hidden = away();
   $("search-box").hidden = away() || !searchShown();
   showSearch();
   $("session").hidden = !open;
   $("history-page").hidden = !historyView;
+  $("recap-page").hidden = !recapView;
+  $("note-dialog").close();
+  $("push-dialog").close();
   $("reset").hidden = true; // drawn again with the next update, if it belongs
   if (historyView) { histAt = 0; histShown = ""; document.title = "History · Claude dashboard"; }
+  if (recapView) { recapAgo = recapAt = 0; recapShown = ""; $("recap-done").replaceChildren(); setText($("recap-totals"), "Loading…"); drawRecapDays(); document.title = "Daily recap · Claude dashboard"; }
   lastList = "";
   if (open) {
     $("session-head").replaceChildren();
