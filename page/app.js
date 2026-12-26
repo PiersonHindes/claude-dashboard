@@ -999,7 +999,11 @@ addEventListener("click", (event) => {
   event.preventDefault();
   event.stopPropagation();
 }, true);
-document.addEventListener("keydown", (event) => { if (event.key === "Escape" && press) endPress(false); });
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  if (press) endPress(false);
+  else if (away() && !document.querySelector("dialog[open]")) location.hash = ""; // back to the list
+});
 document.documentElement.addEventListener("pointerleave", () => { pointer.at = 0; });
 
 // ---------- making every click count ----------

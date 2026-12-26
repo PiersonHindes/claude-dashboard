@@ -192,7 +192,9 @@ button { cursor: pointer; }
 /* ---------- one conversation ---------- */
 
 #session { padding: 0 12px; }
-.back { display: inline-block; margin-top: 16px; }
+/* Stays at the top while you scroll, so there's always a way out */
+.back { display: inline-block; position: sticky; z-index: 2; top: 10px; margin-top: 14px; padding: 7px 14px; border-radius: 8px; background: var(--button); color: var(--on-button); font-size: 13px; font-weight: 500; box-shadow: 0 2px 10px #0003; }
+.back:hover { opacity: .88; }
 #session-head { margin: 8px 0 20px; padding-bottom: 14px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 #session-head h2 { font-size: 18px; font-weight: 600; line-height: 1.35; }
 .message { margin: 18px 0; }

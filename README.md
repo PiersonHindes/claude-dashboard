@@ -123,6 +123,10 @@ with what likely caused it, which sessions were working and what Claude said it 
 If there was a lot going on, you see the things that took longest. Click a time to see that stretch on the graphs.
 Gaps in the graphs are times the dashboard wasn't running. **Show the saved files in Finder** opens the folder.
 
+## Getting back to the list
+
+Every page has a **Back to sessions** button that stays at the top while you scroll. **Esc** does the same.
+
 ## Daily recap
 
 **Daily recap**, at the bottom of the page, lists what each session got done on a day, for today and the six days before.
