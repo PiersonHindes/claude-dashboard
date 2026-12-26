@@ -6,7 +6,7 @@ const GROUPS = [
   ["active", "Active", "Drag sessions here to keep them at the top."],
   ["working", "Working", ""],
   ["paused", "Usage pause", ""],
-  ["done", "Finished or idle", ""],
+  ["inactive", "Inactive", ""],
 ];
 // The order inside Active: what needs you, then what has finished, then what is still going.
 const RANK = { needs: 0, done: 1, paused: 2, working: 3 };
@@ -446,6 +446,7 @@ async function refreshWindow() {
 // ---------- the list of sessions ----------
 
 const reasonText = (s) => s.reason + (s.guess ? " (best guess)" : "");
+const PLACES = { active: "in Active", inactive: "in Inactive", archived: "archived" };
 
 function tokenText({ new: fresh, reread, written }) {
   const tokens = make("span", "meta", `${short(fresh + reread + written)} tokens`);
@@ -569,6 +570,49 @@ $("note-form").addEventListener("submit", (event) => { event.preventDefault(); s
 $("note-delete").addEventListener("click", () => saveNote(""));
 $("note-cancel").addEventListener("click", () => $("note-dialog").close());
 
+// The menu is separate from the cards too, so an update can't close it under your mouse.
+let menuFor = "";
+function openMenu(s, button) {
+  const item = (text, action) => {
+    const choice = make("button", "", text);
+    choice.type = "button";
+    choice.tabIndex = -1;
+    choice.setAttribute("role", "menuitem");
+    choice.addEventListener("click", () => { closeMenu(true); action(); });
+    return choice;
+  };
+  const isActive = s.section === "active" || s.place === "active";
+  const isInactive = s.section === "inactive" || s.place === "inactive";
+  const choices = [];
+  if (!isActive) choices.push(item("Activate", () => moveCard(s.id, true, "", true)));
+  if (!isInactive) choices.push(item("Deactivate", () => moveCard(s.id, false, "", true)));
+  if (s.place !== "archived") choices.push(item("Archive", () => change("/api/archive", { id: s.id })));
+  choices.push(item(s.note ? "Edit note" : "Note", () => editNote(s)));
+  const menu = $("menu");
+  menu.replaceChildren(...choices);
+  menu.hidden = false;
+  menuFor = s.id;
+  const at = button.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(at.right, document.documentElement.clientWidth - 8) - menu.offsetWidth)}px`;
+  menu.style.top = `${at.bottom + menu.offsetHeight + 8 > innerHeight ? Math.max(8, at.top - menu.offsetHeight - 4) : at.bottom + 4}px`;
+  choices[0].focus({ preventScroll: true });
+}
+function closeMenu(focus = false) {
+  if ($("menu").hidden) return;
+  $("menu").hidden = true;
+  if (focus) cardFor(menuFor)?.querySelector(".more")?.focus({ preventScroll: true });
+}
+$("menu").addEventListener("keydown", (event) => {
+  const choices = [...$("menu").children];
+  const at = choices.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
+  if (to != null) choices.at(to % choices.length).focus({ preventScroll: true });
+  else if (event.key === "Escape" || event.key === "Tab") closeMenu(true);
+  else return;
+  event.preventDefault();
+});
+for (const name of ["wheel", "resize", "blur"]) addEventListener(name, () => closeMenu(), { passive: true });
+
 function card(s) {
   const box = make("article", `card ${s.group}`);
   box.dataset.group = s.section;
@@ -578,6 +622,7 @@ function card(s) {
   if (s.section === "active" && s.group === "done" && s.label !== "Stopped") box.classList.add("finished");
   const meta = make("p", "meta");
   meta.append(make("span", "status", s.label), ` · ${s.project}` + (["needs", "paused"].includes(s.group) ? ` · ${reasonText(s)}` : ""));
+  if (s.section === "found" && PLACES[s.place]) meta.append(` · ${PLACES[s.place]}`);
   meta.title = `${reasonText(s)}\n${s.folder}`;
 
   const top = make("div", "title");
@@ -625,13 +670,13 @@ function card(s) {
   const below = make("div", "below");
   if (s.tokens) below.append(tokenText(s.tokens));
   if (s.unpushed) below.append(unpushedMark(s));
-  const actions = make("div", "actions");
-  const isActive = s.section === "active";
-  const move = quietButton(isActive ? "Remove" : "Add to Active", () => moveCard(s.id, !isActive, "", true));
-  if (isActive) move.setAttribute("aria-label", "Remove from Active");
-  if (!s.note) actions.append(quietButton("Note", () => editNote(s)));
-  if (!isNew && s.section !== "found") actions.append(move);
-  below.append(actions);
+  const more = make("button", "quiet more", "⋯");
+  more.type = "button";
+  more.title = "Move, archive or add a note";
+  more.setAttribute("aria-label", `More for ${s.name}`);
+  more.setAttribute("aria-haspopup", "menu");
+  more.addEventListener("click", () => openMenu(s, more));
+  below.append(more);
   box.append(below);
   if (isNew) {
     const ask = make("div", "ask");
@@ -677,7 +722,8 @@ function glide(list, before) {
 
 function drawList(data) {
   // Each session is shown once: in Active, in New, or else by its status.
-  const place = (s) => (data.active.includes(s.id) ? "active" : data.new.includes(s.id) ? "new" : s.group);
+  const place = (s) => (data.active.includes(s.id) ? "active" : data.new.includes(s.id) ? "new"
+    : s.group === "needs" ? "needs" : s.place === "inactive" || s.group === "done" ? "inactive" : s.group);
   const all = data.sessions.map((s) => ({ ...s, section: place(s), open: s.id === data.focused }));
   const activeList = sections.find((s) => s.key === "active").list;
   const before = new Map([...activeList.children].map((node) => [node.dataset.key, node.getBoundingClientRect().top]));
@@ -699,7 +745,7 @@ function drawList(data) {
   });
   if (order() !== oldOrder) glide(activeList, before);
   blinkTogether();
-  setText($("hidden"), data.hidden ? `${data.hidden} ${data.hidden === 1 ? "session" : "sessions"} from more than 48 hours ago ${data.hidden === 1 ? "isn’t" : "aren’t"} listed. Search to find older ones.` : "");
+  setText($("hidden"), data.hidden ? `${plural(data.hidden, "older or archived session")} ${data.hidden === 1 ? "isn’t" : "aren’t"} listed. Search to find ${data.hidden === 1 ? "it" : "them"}.` : "");
   const waiting = data.sessions.filter((s) => s.group === "needs").length;
   document.title = waiting ? `(${waiting}) Claude dashboard` : "Claude dashboard";
 }
@@ -801,7 +847,8 @@ $("search").addEventListener("input", () => {
 
 const DRAG_AFTER = 8; // pixels, so a hand that slips a little still counts as a click
 const activeArea = sections.find((s) => s.key === "active").section;
-const cardFor = (id) => document.querySelector(`.card[data-key="${id}"]`);
+const cardFor = (id) => document.querySelector(`${searchText() ? "#found-list" : "#groups"} .card[data-key="${id}"]`);
+const inactiveArea = sections.find((s) => s.key === "inactive").section;
 let press = null; // the card under the mouse button: { box, x, y, scroll, dragging }
 let held = false; // swapping a card mid-click would lose the click, so refreshes wait
 let blockClick = false; // letting go of a dragged card must not also open something
@@ -822,7 +869,8 @@ async function change(path, body, focus = false) {
     return;
   }
   await refresh();
-  if (focus) cardFor(id)?.querySelector("button")?.focus({ preventScroll: true });
+  if (searchText()) await search(); // the results say where each one is now
+  if (focus) cardFor(id)?.querySelector(".more")?.focus({ preventScroll: true });
 }
 
 // Where the dragged card would land, or null if letting go would change nothing.
@@ -831,7 +879,9 @@ function dropPlace() {
   // New and Needs you sit above Active, so a card from there has to be brought down into it.
   if (["new", "needs"].includes(press.box.dataset.group) && pointer.y < area.top) return null;
   if (pointer.y > area.bottom) {
-    return press.box.dataset.group === "active" ? { active: false } : null;
+    const from = press.box.dataset.group;
+    const over = !inactiveArea.hidden && pointer.y >= inactiveArea.getBoundingClientRect().top;
+    return from === "active" || (over && from !== "inactive") ? { active: false } : null;
   }
   // Priority comes first, so a card can only be placed among those with the same status.
   const rank = (node) => RANK[node.dataset.status];
@@ -851,7 +901,7 @@ function drawDrag() {
   press.box.style.transform = `translate(${pointer.x - press.x}px, ${pointer.y - press.y + scrollY - press.scroll}px)`;
   clearMarks();
   const place = dropPlace();
-  if (place?.active) activeArea.classList.add("drop");
+  if (place) (place.active ? activeArea : inactiveArea).classList.add("drop");
   place?.line?.classList.add("drop-before");
 }
 
@@ -890,6 +940,11 @@ document.addEventListener("pointerdown", (event) => {
   held = true;
   blockClick = false;
   presses++;
+  if (!$("menu").hidden && !event.target.closest?.("#menu")) {
+    closeMenu();
+    blockClick = true; // a click away only closes the menu, and doesn't open what's under it
+    return;
+  }
   const box = event.target.closest?.("#groups .card"); // search results stay put
   if (!box || event.button || event.pointerType === "touch" || event.target.closest("button")) return;
   press = { box, x: event.clientX, y: event.clientY, scroll: scrollY, dragging: 0 };
@@ -1467,6 +1522,7 @@ function route() {
   $("recap-page").hidden = !recapView;
   $("note-dialog").close();
   $("push-dialog").close();
+  closeMenu();
   $("reset").hidden = true; // drawn again with the next update, if it belongs
   if (historyView) { histAt = 0; histShown = ""; document.title = "History · Claude dashboard"; }
   if (recapView) { recapAgo = recapAt = 0; recapShown = ""; $("recap-done").replaceChildren(); setText($("recap-totals"), "Loading…"); drawRecapDays(); document.title = "Daily recap · Claude dashboard"; }

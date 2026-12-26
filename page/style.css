@@ -180,8 +180,11 @@ button { font: inherit; color: inherit; border: 0; border-radius: 8px; backgroun
 button { cursor: pointer; }
 /* Sits above the card's own click area */
 .quiet { position: relative; margin: 0 -8px; padding: 3px 8px; color: var(--soft); font-size: 12px; }
-.below > .quiet, .actions { margin-left: auto; }
-.actions { display: flex; gap: 20px; }
+.below > .quiet { margin-left: auto; }
+.more { padding: 0 8px; font-size: 18px; line-height: 22px; }
+#menu { position: fixed; z-index: 3; min-width: 130px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); box-shadow: 0 8px 24px #0005; }
+#menu button { display: block; width: 100%; padding: 6px 10px; border-radius: 6px; text-align: left; font-size: 13px; }
+#menu button:hover, #menu button:focus { background: var(--fill); outline: none; }
 .quiet:hover { background: var(--fill); color: var(--text); }
 
 /* ---------- one conversation ---------- */
