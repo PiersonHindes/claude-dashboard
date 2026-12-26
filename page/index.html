@@ -116,6 +116,19 @@
     </div>
   </form>
 </dialog>
+<dialog id="project-dialog" aria-labelledby="project-title">
+  <form id="project-form">
+    <h2 id="project-title"></h2>
+    <div id="project-list"></div>
+    <input type="text" id="project-name" aria-label="A new project" placeholder="Or name a new project" maxlength="60" autocomplete="off">
+    <p id="project-problem" role="alert"></p>
+    <div class="note-buttons">
+      <button type="button" class="no" id="project-undo">Take out</button>
+      <button type="button" class="no" id="project-cancel">Cancel</button>
+      <button type="submit" class="yes" id="project-add">Add</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="push-dialog" aria-labelledby="push-title">
   <h2 id="push-title"></h2>
   <p id="push-where" class="meta"></p>

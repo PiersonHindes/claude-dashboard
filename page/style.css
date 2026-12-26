@@ -346,15 +346,19 @@ h3.sub { margin: 16px 0 4px; color: var(--soft); font-size: 12px; font-weight: 4
   background: color-mix(in srgb, var(--watch) 12%, transparent); box-shadow: inset 2px 0 0 var(--watch);
 }
 .note-line:hover { background: color-mix(in srgb, var(--watch) 20%, transparent); }
-#note-dialog, #push-dialog { width: min(340px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text); }
+#note-dialog, #project-dialog, #push-dialog { width: min(340px, calc(100vw - 32px)); padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--raised); color: var(--text); }
 dialog::backdrop { background: #0006; }
-#note-title, #push-title { font-weight: 600; overflow-wrap: anywhere; }
-#note-text { display: block; width: 100%; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; outline: none; }
-#note-text:focus { border-color: var(--accent); }
-#note-problem, #push-problem { margin-top: 6px; color: var(--bad); font-size: 12px; }
+#note-title, #project-title, #push-title { font-weight: 600; overflow-wrap: anywhere; }
+#note-text, #project-name { display: block; width: 100%; margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; outline: none; }
+#note-text:focus, #project-name:focus { border-color: var(--accent); }
+#note-problem, #project-problem, #push-problem { margin-top: 6px; color: var(--bad); font-size: 12px; }
 .note-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .note-buttons button { padding: 5px 14px; font-weight: 500; }
-#note-delete { margin-right: auto; }
+#note-delete, #project-undo { margin-right: auto; }
+#project-list { max-height: 40vh; margin-top: 8px; overflow-y: auto; }
+#project-list button { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding: 7px 10px; text-align: left; overflow-wrap: anywhere; }
+#project-list button:hover { background: var(--fill); }
+#project-list .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #push-list { margin: 10px 0; padding-left: 18px; overflow-wrap: anywhere; }
 #push-list:empty { display: none; }
 #push-left { margin-top: 6px; }
