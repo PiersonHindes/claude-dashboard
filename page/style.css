@@ -180,8 +180,12 @@ button { font: inherit; color: inherit; border: 0; border-radius: 8px; backgroun
 button { cursor: pointer; }
 /* Sits above the card's own click area */
 .quiet { position: relative; margin: 0 -8px; padding: 3px 8px; color: var(--soft); font-size: 12px; }
-.below > .quiet, .actions { margin-left: auto; }
-.actions { display: flex; gap: 20px; }
+.below > .quiet { margin-left: auto; }
+/* A square as tall as it is wide. The margins keep it from making the card taller. */
+.quiet.more { display: grid; place-items: center; aspect-ratio: 1; margin: -6px -8px -6px auto; padding: 0 8px; font-size: 18px; line-height: 1; }
+#menu { position: fixed; z-index: 3; min-width: 130px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); box-shadow: 0 8px 24px #0005; }
+#menu button { display: block; width: 100%; padding: 6px 10px; border-radius: 6px; text-align: left; font-size: 13px; }
+#menu button:hover, #menu button:focus { background: var(--fill); outline: none; }
 .quiet:hover { background: var(--fill); color: var(--text); }
 
 /* ---------- one conversation ---------- */
@@ -233,8 +237,6 @@ button { cursor: pointer; }
   .digits { font-size: 15px; line-height: 1.3; }
   .clock-mood, .clock .wide { display: none; }
 }
-#window-toggle { display: block; margin-top: 6px; }
-#window { margin-top: 6px; padding: 12px 14px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
 #window-span { margin-top: 10px; }
 #window-totals { margin: 2px 0 6px; font-weight: 500; }
 .done-item { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -250,7 +252,7 @@ h3.sub { margin: 16px 0 4px; color: var(--soft); font-size: 12px; font-weight: 4
 
 /* ---------- the history page ---------- */
 
-#history-page, #recap-page { padding: 0 12px; }
+#history-page, #recap-page, #period-page { padding: 0 12px; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 10px 0 4px; }
 .page-head h2 { font-size: 18px; font-weight: 600; }
 #hist-summary { margin-bottom: 14px; color: var(--soft); }
@@ -298,7 +300,9 @@ h3.sub { margin: 16px 0 4px; color: var(--soft); font-size: 12px; font-weight: 4
 .doing { margin-top: 4px; }
 .doing ul { margin: 1px 0 0; padding-left: 16px; }
 .page-foot { margin-top: 18px; }
-#links { display: flex; gap: 20px; margin-top: 6px; }
+#links { display: flex; gap: 8px; margin-top: 12px; }
+#links a { display: grid; flex: 1; place-items: center; padding: 8px 6px; border-radius: 8px; background: var(--fill); color: var(--text); font-size: 13px; font-weight: 500; text-align: center; text-decoration: none; }
+#links a:hover { background: color-mix(in srgb, var(--text) 16%, transparent); }
 .spent-row { margin: 0 0 10px; }
 .spent-row p:first-child { display: flex; justify-content: space-between; gap: 12px; }
 .spent-row strong { min-width: 0; overflow-wrap: anywhere; }

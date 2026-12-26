@@ -45,7 +45,9 @@ When a limit is nearly used up, a clock under the usage bars counts down to its 
 and the weekly one when less than 5% is left. To change that, edit `CLOCKS` in `page/app.js`. The ring fills as the window goes by,
 and the color follows how much you've used: blue is fine, orange is getting close, red is nearly out, and dark blue means you're out until the reset.
 
-Press **What got done this window** to see, for the current 5 hours or the current week:
+## Period history
+
+Press **Period history** at the bottom of the page to see, for the current 5 hours or the current week:
 
 - each session you worked in, with how many messages you sent, Claude's replies, tokens, files Claude edited and commits it made
 - Claude's last words in each one, or its recap if it wrote one
@@ -86,7 +88,7 @@ It's read every few seconds while the page is open, once a minute otherwise, and
 ## Saved history
 
 While the dashboard runs, it saves what it measures, even with the page closed.
-Press **Open history** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
+Press **History** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
 and a double-click opens them in Numbers. There's one of each per month:
 
 - **mac**: memory, processor, Claude's memory, chip temperature, battery and disk space, once a minute
@@ -99,7 +101,7 @@ Nothing is deleted automatically. A month takes around 5 MB, and you can delete 
 
 ## The history page
 
-**Open history** starts with **Where your usage went**: each project's share of this week's tokens, with its biggest sessions.
+**History** starts with **Where your usage went**: each project's share of this week's tokens, with its biggest sessions.
 Tokens are a good guide to what uses up your limit, but not an exact match. Sessions are counted under the folder they started in.
 
 Below that are graphs. Pick how far back they go from the drop-down at the top: 10 or 30 minutes, 1, 3, 6 or 24 hours, 7 days or 30 days.
@@ -127,7 +129,7 @@ It uses what Claude already wrote, so it uses none of your limit. A day runs fro
 
 ## Notes
 
-Press **Note** on a card to leave yourself a reminder, like "test the jump next". Click the note to change or delete it.
+Press **⋯** on a card, then **Note**, to leave yourself a reminder, like "test the jump next". Click the note to change or delete it.
 Notes stay on this Mac in `notes.json`, which git leaves out.
 
 ## Pushing to GitHub
@@ -173,15 +175,35 @@ The Claude app has its own notifications too, so you may see two for one request
 
 ## The Active section
 
-Keep the sessions you're working on at the top. Drag a card into **Active** to add it, drag it out to remove it,
-or drag it within Active to change its place. The **Add to Active** and **Remove** buttons do the same.
+Keep the sessions you're working on at the top. Drag a card into **Active** to add it, drag it out to take it out,
+or drag it within Active to change its place.
 When you write a prompt in a session, it moves to Active by itself.
-A brand new session asks you first. If you remove one, it stays out until you write in it again.
+A brand new session asks you first. If you take one out, it stays out until you write in it again.
 Active sorts itself: sessions that need you come first, then finished ones, then usage pauses, then ones still working.
 Dragging changes the order among sessions with the same status.
 
 The dots: orange needs you, blue is working, a dark blue pause sign is a usage pause, green is finished (in Active only),
 gray is finished, stopped or idle.
+
+## The Inactive section
+
+**Inactive** holds sessions that aren't doing anything, so the list stays short. It shows only:
+
+- ones you opened or used in the last hour
+- ones you put there yourself, which stay until you move them
+
+Everything else is a search away.
+
+## The three dots
+
+Press **⋯** on any card, search results too:
+
+- **Activate** or **Deactivate** moves it to Active or Inactive
+- **Archive** hides it from the list. It comes back when you write in it, or when it needs you again, and search still finds it.
+  This is only in the dashboard: the chat stays where it is in the Claude app
+- **Note** adds a reminder to the card
+
+Your choices are saved in `places.json` (ids only), which git leaves out.
 
 ## What the statuses mean
 
@@ -205,9 +227,8 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - The summary is the start of the last recap Claude wrote in that session, so it can be a little behind.
   Rest your mouse on the card to read all of it.
   Sessions without one show their latest message instead.
-- The list shows sessions active in the last 48 hours, including ones you have archived in the app. Use search for older ones.
+- Active shows sessions used in the last 48 hours, plus any you put there yourself. An older one comes back once it's used again.
   One that's still open and waiting for your answer stays, however old it is.
-  This goes for Active too: an older session comes back to its place there once it's used again.
 - Conversations show all your messages and Claude's replies. Tool use is shortened to notes like "Used Bash ×3".
 - "Tokens" includes Claude re-reading the conversation at every step, so the total gets big fast.
   Hover over it for the breakdown. Work done by helper agents isn't counted.
@@ -223,6 +244,7 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - `active.json`: remembers which sessions are in Active (ids only)
 - `history/`: the saved measurements
 - `notes.json`: your notes on sessions
+- `places.json`: which sessions you moved or archived (ids only)
 - `known.json`: remembers which sessions you've already been asked about (ids only)
 - `app/`: builds the Claude Dashboard app (its window is `window.swift`) and its notification helper, which live in the Applications folder inside your home folder
 - `page/`: what you see in the window

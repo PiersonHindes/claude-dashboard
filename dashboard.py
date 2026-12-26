@@ -45,7 +45,9 @@ KNOWN_FILE = ACTIVE_FILE.with_name("known.json" if ACTIVE_FILE.name == "active.j
 # Your notes on sessions. They stay on this Mac: git is told to leave this file out.
 NOTES_FILE = ACTIVE_FILE.with_name("notes.json" if ACTIVE_FILE.name == "active.json" else "notes-" + ACTIVE_FILE.name)
 
-SHOW_FOR = 48 * 60 * 60      # the page lists sessions active this recently; search finds the rest
+PLACES_FILE = ACTIVE_FILE.with_name("places.json" if ACTIVE_FILE.name == "active.json" else "places-" + ACTIVE_FILE.name)
+SHOW_FOR = 48 * 60 * 60      # the page only looks at sessions active this recently; search finds the rest
+INACTIVE_FOR = 60 * 60       # and once finished, only this long after you last opened or used them
 MAX_FOUND = 50               # search results to show, best first
 PREVIEW_CHARS = 280
 APPROVAL_WAIT = 30           # seconds with nothing running before we suspect it needs an OK
@@ -537,7 +539,8 @@ def running_sessions():
 # ---------- finding a session in the Claude app ----------
 
 app_ids = {}                          # session id -> the id the Claude app uses for it
-app_files = {}                        # file -> (modified time, session id, was the title typed by you, earlier ids)
+app_files = {}                        # file -> (modified time, session id, was the title typed by you, earlier ids, last opened)
+opened_at = {}                        # session id -> when you last had it on screen in the app
 replaced = {}                         # session id -> the newer one it carries on in
 named_by_you = set()                  # session ids
 
@@ -553,7 +556,8 @@ def update_app_ids():
                 earlier = record.get("priorCliSessionIds")
                 app_files[path] = (changed, as_text(record.get("cliSessionId")),
                                    as_text(record.get("titleSource")) not in ("", "auto", "tool"),
-                                   [i for i in earlier if isinstance(i, str)] if isinstance(earlier, list) else [])
+                                   [i for i in earlier if isinstance(i, str)] if isinstance(earlier, list) else [],
+                                   as_count(record.get("lastFocusedAt")) / 1000)
         except (OSError, ValueError, RecursionError):
             pass                      # being rewritten: keep what we knew before
         if path in app_files and re.fullmatch(r"local_[0-9a-f-]{36}", path.stem):
@@ -561,6 +565,8 @@ def update_app_ids():
     found.pop("", None)
     app_ids.clear()
     app_ids.update(found)
+    opened_at.clear()
+    opened_at.update((known[1], known[4]) for known in app_files.values())
     named_by_you.clear()
     named_by_you.update(known[1] for known in app_files.values() if known[2])
     # After a usage limit, for example, the app can carry a session on in a new file and leave the old one behind.
@@ -688,6 +694,55 @@ def dismiss_new(request):
     return {}
 
 
+# ---------- where you put sessions ----------
+
+def read_places():
+    """session id -> {"to": "active", "inactive" or "archived", "at": when}, for the ones you moved yourself."""
+    try:
+        saved = json.loads(PLACES_FILE.read_bytes())
+    except FileNotFoundError:
+        return {}
+    if not isinstance(saved, dict):
+        raise ValueError("not a list of places")
+    return {i: {"to": place["to"], "at": as_count(place.get("at"))} for i, place in saved.items()
+            if SESSION_ID.fullmatch(i) and isinstance(place, dict) and place.get("to") in ("active", "inactive", "archived")}
+
+
+def places_now():
+    """The same, under each session's newest id. Empty if the file can't be read."""
+    try:
+        saved = read_places()
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {newest_id(i): place for i, place in sorted(saved.items(), key=lambda item: item[1]["at"])}
+
+
+def set_places(session_ids, to):
+    """Saves where you put these sessions, or forgets it. Stops rather than save over a file it can't read."""
+    moved = {newest_id(i) for i in session_ids}
+    places = {i: place for i, place in read_places().items() if newest_id(i) not in moved}
+    if to:
+        places.update((i, {"to": to, "at": time.time()}) for i in session_ids)
+    write_ids(PLACES_FILE, places)
+
+
+def archive(request):
+    """Hides a session from the list until you write in it, or it needs you again. Only here, not in Claude."""
+    session_id = as_text(request.get("id"))
+    if not find_session(session_id):
+        raise Refused("That session can’t be found.")
+    with scan_lock:
+        try:
+            ids = read_ids(ACTIVE_FILE) or []
+            set_places([session_id], "archived")
+            if session_id in ids:
+                write_ids(ACTIVE_FILE, [i for i in ids if i != session_id])
+            mark_known(session_id)
+        except (OSError, ValueError, RecursionError):
+            raise Refused("It couldn’t be archived. Check places.json and active.json in the dashboard’s folder.")
+    return {}
+
+
 # ---------- your notes on sessions ----------
 
 notes = {}                            # session id -> your note
@@ -768,7 +823,7 @@ def check_repo(folder):
             return None
         top = ask_git(folder, "rev-parse", "--show-toplevel").rstrip("\n")
         # The dashboard's own lists change all the time, and aren't work.
-        own = {str(ACTIVE_FILE), str(KNOWN_FILE)}
+        own = {str(ACTIVE_FILE), str(KNOWN_FILE), str(PLACES_FILE)}
         changed = [line[3:] for line in ask_git(top, "status", "--porcelain", "-z").split("\0") if line[2:3] == " "]
         return {"top": top, "branch": ask_git(top, "branch", "--show-current").strip(),
                 "commits": int(ask_git(top, "rev-list", "--count", "HEAD", "--not", "--remotes")),
@@ -913,6 +968,10 @@ def add_prompted(active, now):
             ids.append(session.path.stem)
         if fresh:
             write_ids(ACTIVE_FILE, ids)
+            try:
+                set_places([s.path.stem for s in fresh], None)      # writing in it brings it back
+            except (OSError, ValueError, RecursionError):
+                pass
     except (OSError, Refused):
         return active                 # full, or it couldn't be saved
     typed_checked["until"] = latest
@@ -925,7 +984,7 @@ def add_prompted(active, now):
 
 
 def move_active(request):
-    """Puts a session in the Active section, moves it within it, or takes it out."""
+    """Puts a session in the Active section, moves it within it, or moves it to Inactive."""
     session_id, before = as_text(request.get("id")), as_text(request.get("before"))
     if not find_session(session_id):
         raise Refused("That session can’t be found.")
@@ -939,6 +998,10 @@ def move_active(request):
             if len(ids) >= MAX_ACTIVE:
                 make_room(ids)
             ids.insert(ids.index(before) if before in ids else len(ids), session_id)
+        try:
+            set_places([session_id], "active" if request.get("active") is True else "inactive")
+        except (OSError, ValueError, RecursionError):
+            raise Refused("Its place couldn’t be saved. Check places.json in the dashboard’s folder.")
         try:
             write_ids(ACTIVE_FILE, ids)
         except OSError:
@@ -1004,8 +1067,11 @@ def scan(for_page=True):
         files = [(changed, path) for changed, path in files if path.stem not in replaced]    # the newer file is shown
         # A file is never older than its last message, so old files needn't be read at all.
         # Open sessions are read too, because one may still be waiting for you.
-        keep = {path for changed, path in files if now - changed < SHOW_FOR or path.stem in live}
-        hidden = len(files) - len(keep)
+        # So are the ones you put somewhere yourself, or just opened, however old they are.
+        places = places_now()
+        chosen = {i for i, place in places.items() if place["to"] != "archived"}
+        chosen.update(i for i, when in opened_at.items() if now - when < INACTIVE_FOR)
+        keep = {path for changed, path in files if now - changed < SHOW_FOR or path.stem in live or path.stem in chosen}
         ask_log.update()
         for old in set(sessions) - keep:
             del sessions[old]
@@ -1019,10 +1085,8 @@ def scan(for_page=True):
                 continue
             card = session.card(live.get(path.stem), now)
             waiting = path.stem in live and card["group"] == "needs" and not card["guess"]
-            if now - session.last_active < SHOW_FOR or waiting:
+            if now - session.last_active < SHOW_FOR or waiting or path.stem in chosen:
                 cards.append(card)
-            else:
-                hidden += 1
         tell_apart(cards)
         order = {"needs": 0, "working": 1, "paused": 2, "done": 3}
         cards.sort(key=lambda c: (order[c["group"]], -c["lastActive"]))
@@ -1042,12 +1106,29 @@ def scan(for_page=True):
             active = add_prompted(moved, now)
         if not for_page:
             return {"sessions": cards, "open": len(live)}
+        new = new_sessions([path for _, path in files], active, now)
+        cards = [card for card in cards if listed(card, places.get(card["id"]), active, new, now)]
         mark_unpushed(cards)
         return {"theme": app_theme(), "usage": current_usage(), "mac": current_mac(len(live)),
                 "sessions": cards, "active": active,
                 "focused": next((i for i, app_id in app_ids.items() if app_id == ask_log.focused), ""),
-                "new": new_sessions([path for _, path in files], active, now),
-                "hidden": hidden}
+                "new": new, "hidden": len(files) - len(cards)}
+
+
+def where_you_put(session_id, place, active):
+    if session_id in active:
+        return "active"
+    return place["to"] if place and place["to"] != "active" else ""
+
+
+def listed(card, place, active, new, now):
+    """Whether a session is on the list. Also notes on its card where you put it."""
+    to = card["place"] = where_you_put(card["id"], place, active)
+    if to == "archived":
+        # It comes back when you write in it (that puts it in Active), or when it needs you for something new.
+        return card["group"] == "needs" and not card["guess"] and card["lastActive"] > place["at"]
+    return (to in ("active", "inactive") or card["group"] != "done" or card["id"] in new
+            or now - max(card["lastActive"], opened_at.get(card["id"], 0)) < INACTIVE_FOR)
 
 
 def tell_apart(cards):
@@ -1120,6 +1201,11 @@ def search(query):
             update_app_ids()
             ask_log.update()
             texts = {path.stem: book for path, book in library.items()}
+            places = places_now()
+            try:
+                active = read_ids(ACTIVE_FILE) or []
+            except (OSError, ValueError, RecursionError):
+                active = []
             def has_all(book):
                 about = plain(" ".join([book["session"].title, book["session"].cwd, book["session"].recap, *book["texts"]])).lower()
                 return all(word in about for word in words)
@@ -1138,6 +1224,7 @@ def search(query):
                 # Best first: the title matches, then the exact phrase, then the words anywhere.
                 rank = 0 if all(w in title for w in words) else 1 if phrase in about or phrase in said else 2
                 card["match"] = excerpt(book["texts"], words, phrase)
+                card["place"] = where_you_put(path.stem, places.get(path.stem), active)
                 matches.append((rank, -card["lastActive"], card))
     matches.sort(key=lambda m: m[:2])
     found = [card for _, _, card in matches[:MAX_FOUND]]
@@ -1970,11 +2057,12 @@ def usage_window(request):
     name = as_text(request.get("name"))
     if name not in WINDOWS:
         raise Refused("Unknown window.")
-    current_usage()
+    usage_now = current_usage()
     start, end, sure = window_span(name)
     done, paused, totals = work_between(start, end)
     return {"name": name, "start": start, "end": end, "sure": sure, "totals": totals,
-            "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused}
+            "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused,
+            "usage": usage_now, "theme": app_theme()}
 
 
 def usage_details():
@@ -2455,7 +2543,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.headers.get("Content-Type") != "application/json"):
             return self.reply(403, "text/plain", b"Forbidden")
         action = {"/api/open": open_in_app,
-                  "/api/active": move_active, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
+                  "/api/active": move_active, "/api/archive": archive, "/api/known": dismiss_new, "/api/note": save_note, "/api/push": push_project, "/api/history": open_history}.get(self.path)
         if not action:
             return self.reply(404, "text/plain", b"Not found")
         try:
