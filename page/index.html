@@ -40,11 +40,10 @@
     <div id="mac" aria-label="Your Mac" role="group" hidden>
       <div id="mac-warnings" role="status"></div>
       <button type="button" id="mac-bars" aria-expanded="false" aria-controls="mac-more"></button>
-      <div id="mac-more" hidden>
-        <div id="mac-tiles"></div>
-        <p id="mac-top"></p>
-        <button type="button" id="mac-less" class="quiet">Show less</button>
-      </div>
+      <button type="button" id="mac-more" aria-expanded="true" title="Click to shrink" hidden>
+        <span id="mac-tiles"></span>
+        <span id="mac-top"></span>
+      </button>
     </div>
   </div>
 </header>

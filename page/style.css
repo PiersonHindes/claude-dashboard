@@ -11,6 +11,7 @@
   --accent: light-dark(#1757ac, #6aabf1);
   --paused: light-dark(#0f3f88, #4180d0);   /* a deeper blue than --accent, for sessions paused by a usage limit */
   --needs: light-dark(#b0501c, #fa832e);
+  --watch: light-dark(#8a6a00, #ffd60a);
   --finished: light-dark(#1a8633, #32d74b);
   --bad: light-dark(#d03b3b, #ff6159);
   --button: light-dark(#191919, #fff);
@@ -59,15 +60,25 @@ footer { padding: 24px 12px 0; }
 
 #mac-box { width: 100%; }
 #mac { margin-top: 10px; color: var(--soft); font-size: 12px; }
-#mac-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(40px, 1fr)); gap: 8px; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px 7px; text-align: left; }
+#mac-bars { display: flex; flex-wrap: wrap; gap: 8px; width: calc(100% + 16px); margin: 0 -8px; padding: 4px 8px 7px; text-align: left; }
 #mac-bars:hover { background: var(--hover); }
+.stat { flex: 1 1 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .stat .track { display: block; }
+@media (max-width: 370px) { .stat { flex-basis: 28%; } }   /* two even rows */
 .stat .track span { display: block; height: 100%; background: var(--level); border-radius: 3px; }
+.stat.slider .track { overflow: visible; }
+.stat.slider .track span { position: relative; transition: background .4s; }
+.stat.slider .track span::after {
+  content: ""; position: absolute; top: 50%; right: -6px; box-sizing: border-box; width: 13px; height: 13px; margin-top: -6.5px;
+  background: inherit; border: 2px solid var(--bg); border-radius: 50%;
+}
 .good { --level: var(--finished); }
+.watch { --level: var(--watch); }
 .warning { --level: var(--needs); }
 .critical { --level: var(--bad); }
 .stat.warning, .stat.critical { color: var(--level); font-weight: 500; }
-#mac-less { display: block; margin: 2px -8px 0 auto; }
+#mac-more { display: block; width: calc(100% + 16px); margin: 0 -8px; padding: 8px; border-radius: 12px; text-align: left; }
+#mac-more:hover { background: var(--hover); }
 #mac-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; }
 .tile {
   padding: 7px 9px; border-radius: 10px; transition: background .3s;
@@ -76,7 +87,7 @@ footer { padding: 24px 12px 0; }
 }
 .tile p { min-height: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .value { color: var(--level); font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
-#mac-top { margin-top: 6px; }
+#mac-top { display: block; margin-top: 6px; }
 #mac-warnings p {
   margin-bottom: 6px; padding: 6px 10px; border-radius: 10px; color: var(--text); font-size: 12px;
   background: color-mix(in srgb, var(--needs) 14%, var(--bg));
@@ -208,7 +219,7 @@ button { cursor: pointer; }
 /* In a narrow pane both clocks share one row. The rest is in the tooltip. */
 @media (max-width: 560px) {
   #reset { margin-top: 10px; }
-  #clocks { grid-template-columns: 1fr 1fr; gap: 8px; }
+  #clocks { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
   .clock { gap: 9px; padding: 6px 8px; border-radius: 10px; }
   .ring { width: 26px; height: 26px; }
   .digits { font-size: 15px; line-height: 1.3; }

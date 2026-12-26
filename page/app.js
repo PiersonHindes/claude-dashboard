@@ -139,6 +139,7 @@ function macBar(item) {
   const fill = make("span");
   fill.style.width = `${item.fill}%`;
   track.append(fill);
+  if (item.name === "Temp") box.classList.add("slider"); // a knob on the end of the bar
   box.append(SHORT[item.name] ?? item.name, track);
   box.title = `${item.name}: ${[item.value, item.detail].filter(Boolean).join(", ")}\nClick for details`;
   return box;
@@ -151,8 +152,13 @@ function showMac(all) {
   $("mac-bars").setAttribute("aria-expanded", all);
   try { localStorage.setItem("mac", all ? "all" : "bars"); } catch { /* not allowed to save: fine */ }
 }
-$("mac-bars").addEventListener("click", () => { showMac(true); $("mac-less").focus({ preventScroll: true }); });
-$("mac-less").addEventListener("click", () => { showMac(false); $("mac-bars").focus({ preventScroll: true }); });
+// Click the bars for the boxes, and the boxes for the bars.
+for (const [from, to] of [["mac-bars", "mac-more"], ["mac-more", "mac-bars"]]) {
+  $(from).addEventListener("click", (event) => {
+    showMac(from === "mac-bars");
+    if (!event.detail) $(to).focus({ preventScroll: true }); // pressed with the keyboard: stay on the same spot
+  });
+}
 try { showMac(localStorage.getItem("mac") === "all"); } catch { showMac(false); }
 
 function macTile(item) {
@@ -186,7 +192,11 @@ function drawUsage() {
 
 // ---------- countdown to the next reset ----------
 
-const CLOCKS = { "5-hour": { label: "Refill in", length: 5 * 3600 }, Weekly: { label: "Weekly reset in", length: 7 * 86400 } };
+// A clock only shows when less than `under` percent of that limit is left.
+const CLOCKS = {
+  "5-hour": { label: "Refill in", length: 5 * 3600, under: 10 },
+  Weekly: { label: "Weekly reset in", length: 7 * 86400, under: 5 },
+};
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function shape(tag, attributes = {}, className = "") {
@@ -256,7 +266,9 @@ setInterval(() => document.querySelectorAll(".clock").forEach(tickClock), 1000);
 function drawClocks() {
   const limits = (usage?.limits ?? []).filter((limit) => CLOCKS[limit.name] && limit.resets);
   $("reset").hidden = !limits.length || away();
-  sync($("clocks"), limits, (limit) => limit.name, clock);
+  const low = limits.filter((limit) => 100 - limit.percent < CLOCKS[limit.name].under);
+  $("clocks").hidden = !low.length;
+  sync($("clocks"), low, (limit) => limit.name, clock);
 }
 
 // ---------- what got done this window ----------
@@ -1004,7 +1016,7 @@ function pointAt(t) {
   if (point.cpu != null) facts.push(`Processor ${Math.round(point.cpu)}%` + (point.busy ? `, mostly ${point.busy}` : ""));
   if (point.big) facts.push(`Most memory: ${point.big}`);
   if (point.claude != null) facts.push(`Claude ${point.claude} GB`);
-  if (point.heat) facts.push(`Heat ${HEATS[point.heat]}`);
+  if (point.heat) facts.push(`Temp ${HEATS[point.heat]}`);
   let text = `${atTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
   if (point.working) text += `\nWorking: ${point.names.join(", ")}${point.working > point.names.length ? ` and ${point.working - point.names.length} more` : ""}`;
   setText($("hist-detail"), text);

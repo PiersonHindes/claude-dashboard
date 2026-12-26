@@ -5,10 +5,14 @@ and click it to open the chat in Claude.
 
 ## Start it
 
-Press **Cmd+Space**, type **Claude Dashboard** and press Return. The dashboard starts and opens in your browser.
-Opening it again just shows the page. It doesn't start by itself when you log in.
+Press **Cmd+Space**, type **Claude Dashboard** and press Return. The dashboard opens in its own narrow window.
+The first time it's a strip down the left side of the screen. After that it opens wherever you left it, at the size you left it.
 
-If you move this folder, build the app again: `sh app/build.sh`
+The window stays on top of others, so opening a chat can't cover it. Turn that off with **Window > Keep on Top** (Cmd+T).
+Closing the window keeps the dashboard running, so notifications still come. Open the app again to bring it back.
+It doesn't start by itself when you log in.
+
+If you move this folder, build the app again: `sh app/build.sh` (this needs Apple's free command line tools)
 
 Or start it from Terminal:
 
@@ -20,7 +24,7 @@ Then open <http://127.0.0.1:4777>. The page updates itself every few seconds.
 
 ## Stop it
 
-Quit **Claude Dashboard** from the Dock (right-click, then Quit).
+Quit **Claude Dashboard** (Cmd+Q, or right-click it in the Dock).
 If you started it in Terminal, press **Ctrl+C** in that window. Closing the window also stops it.
 
 ## Plan usage
@@ -31,7 +35,8 @@ Checking doesn't use any of your limit.
 
 ## Countdown to the reset
 
-Under the usage bars, two clocks count down to your next 5-hour and weekly reset. The ring fills as the window goes by,
+When a limit is nearly used up, a clock under the usage bars counts down to its reset. The 5-hour one shows when less than 10% is left,
+and the weekly one when less than 5% is left. To change that, edit `CLOCKS` in `page/app.js`. The ring fills as the window goes by,
 and the color follows how much you've used: blue is fine, orange is getting close, red is nearly out, and dark blue means you're out until the reset.
 
 Press **What got done this window** to see, for the current 5 hours or the current week:
@@ -46,23 +51,27 @@ All of this comes from what the session files already say. Nothing is sent to Cl
 ## Your Mac
 
 The small colored bars under your usage show how your Mac is coping. Fuller means more in use, except Battery, which shows the charge left.
-Rest your mouse on one for its numbers, or click the bars to see everything. **Show less** shrinks them again, and the page remembers your choice.
+Rest your mouse on one for its numbers, or click the bars to see everything. Click anywhere in the boxes to shrink them again, and the page remembers your choice.
 
 - **Memory**: memory pressure, the one to watch. High or Critical means the Mac is running out of memory and will slow down.
 - **Processor**: how busy it is, and which app is using it most.
 - **Claude**: roughly how much memory the Claude app and all your open sessions use together.
-- **Heat**, **Battery** and **Disk space**.
+- **Temp**: the hottest spot in your Mac's chip, evened out over about 10 seconds. The knob slides along as it warms up,
+  from 86°F (30°C) at the left to 230°F (110°C) at the right. It's in °F or °C, whichever your Mac uses.
+- **Battery** and **Disk space**.
 
-Green is fine, orange is worth watching, red is bad:
+Green is fine, yellow is getting up there, orange is worth watching, red is bad:
 
-| | Orange | Red |
-|---|---|---|
-| Memory pressure | High | Critical |
-| Processor | 70% | 90% |
-| Claude's share of memory | 40% | 60% |
-| Heat | Warm | Hot |
-| Battery, unplugged | 40% | 20% |
-| Disk space left | under 100 GB | under 25 GB |
+| | Yellow | Orange | Red |
+|---|---|---|---|
+| Memory | 90% full | High pressure | Critical pressure |
+| Processor | 50% | 70% | 90% |
+| Claude's share of memory | 30% | 40% | 60% |
+| Temp | 176°F (80°C) | 194°F (90°C) | 212°F (100°C), or the Mac is slowing itself down |
+| Battery, unplugged | 50% | 30% | 20% |
+| Disk space left | under 100 GB | under 50 GB | under 25 GB |
+
+To change the temperature points, edit `TEMP_POINTS` near the top of `dashboard.py`.
 
 One message for each problem appears if memory runs short, the Mac gets hot, the battery drops to 20% or less than 25 GB of disk is left.
 It has to last 10 seconds first, so quick spikes don't set it off.
@@ -74,7 +83,7 @@ While the dashboard runs, it saves what it measures, even with the page closed.
 Press **Open history** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
 and a double-click opens them in Numbers. There's one of each per month:
 
-- **mac**: memory, processor, Claude's memory, heat, battery and disk space, once a minute
+- **mac**: memory, processor, Claude's memory, chip temperature, battery and disk space, once a minute
 - **usage**: your 5-hour and weekly limits, each time they change
 - **sessions**: each session's name, status and tokens, when the status changes and every 10 minutes while tokens go up
 
@@ -113,12 +122,7 @@ The session you have open in the Claude app is highlighted. In split view, it's 
 
 ### Keep it next to your chats
 
-1. Ask Claude to open the dashboard in its browser pane, or open a browser pane there and go to `localhost:4777`.
-2. Right-click the pane's **Claude dashboard** tab and choose **Move to new window**.
-3. Make that window narrow and put it beside the main Claude window.
-
-Now a click opens the chat in the main window, and the dashboard stays where it is.
-Without step 2 the dashboard belongs to one chat, so it goes out of sight when you open another.
+Put the Claude window beside the dashboard's window. A click then opens the chat in Claude, and the dashboard stays where it is.
 
 ## New sessions
 
@@ -184,6 +188,6 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - `active.json`: remembers which sessions are in Active (ids only)
 - `history/`: the saved measurements
 - `known.json`: remembers which sessions you've already been asked about (ids only)
-- `app/`: builds the Claude Dashboard app and its notification helper, which lives in the Applications folder inside your home folder
-- `page/`: what you see in the browser
+- `app/`: builds the Claude Dashboard app (its window is `window.swift`) and its notification helper, which live in the Applications folder inside your home folder
+- `page/`: what you see in the window
 - `.claude/launch.json`: lets the Claude app start the dashboard in its preview pane

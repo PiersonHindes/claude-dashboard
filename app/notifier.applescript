@@ -22,7 +22,7 @@ on openLatest()
 	if link starts with "claude://claude.ai/epitaxy/" then
 		do shell script "/usr/bin/open " & quoted form of link
 	else
-		do shell script "/usr/bin/open http://127.0.0.1:@PORT@/"
+		do shell script "/usr/bin/open -b com.local.claude-dashboard"
 	end if
 end openLatest
 

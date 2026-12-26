@@ -55,6 +55,8 @@ WARN_AFTER = 10              # seconds a problem must last before a warning show
 WARN_KEEP = 20               # seconds a warning stays after the problem was last seen, so it can't flicker
 LOW_BATTERY = 20             # percent
 LOW_DISK = 25                # GB
+TEMP_POINTS = (80, 90, 100)  # °C (176, 194 and 212 °F) where the Temp bar turns yellow, orange and red
+TEMP_BAR = (30, 110)         # °C at the left and right end of the Temp bar
 USAGE_EVERY = 60             # seconds between checks of your plan usage, while the page is open
 
 MAX_REQUEST = 10_000         # bytes the page may send at once
@@ -1009,7 +1011,7 @@ class History:
     COLUMNS = {
         "mac": ["Time", "Memory pressure", "Memory used (GB)", "Memory total (GB)", "Swap (GB)", "Processor (%)",
                 "Busiest app", "Claude memory (GB)", "Open sessions", "Heat", "Battery (%)", "Plugged in",
-                "Disk free (GB)", "Most memory: app", "Most memory (GB)"],
+                "Disk free (GB)", "Most memory: app", "Most memory (GB)", "Chip temperature (°C)"],
         "usage": ["Time", "Limit", "Used (%)", "Resets"],
         "sessions": ["Time", "Session", "Project", "Status", "Why", "New tokens", "Re-read tokens",
                      "Written tokens", "Session id"]}
@@ -1017,6 +1019,7 @@ class History:
     def __init__(self, folder):
         self.folder = folder
         self.mac_at, self.limits = 0, {}
+        self.checked = set()          # files whose column names are up to date
         self.sessions = None          # session id -> what its last row said
 
     def file(self, subject, now):
@@ -1028,6 +1031,9 @@ class History:
         self.folder.mkdir(exist_ok=True)
         path = self.file(subject, now)
         is_new = not path.exists() or not path.stat().st_size
+        if not is_new and subject not in self.checked:
+            self.update_header(path, self.COLUMNS[subject])
+        self.checked.add(subject)
         # The mark at the start of the file tells spreadsheet apps how accents are stored.
         with open(path, "a", newline="", encoding="utf-8-sig" if is_new else "utf-8") as file:
             table = csv.writer(file)
@@ -1035,6 +1041,18 @@ class History:
                 table.writerow(self.COLUMNS[subject])
             for row in rows:
                 table.writerow([self.stamp(now)] + [self.cell(value) for value in row])
+
+    @staticmethod
+    def update_header(path, columns):
+        """Names columns that were added since this month's file was started. The rows stay as they are."""
+        with open(path, encoding="utf-8-sig", newline="") as file:
+            header, rows = next(csv.reader([file.readline()]), []), file.read()
+        if len(header) < len(columns) and header == columns[:len(header)]:
+            new = path.with_suffix(".new")
+            with open(new, "w", encoding="utf-8-sig", newline="") as file:
+                csv.writer(file).writerow(columns)
+                file.write(rows)
+            new.replace(path)         # all at once, so a crash can't leave half a file
 
     @staticmethod
     def stamp(when):
@@ -1743,6 +1761,99 @@ def cpu_percent():
     return round(100 * (cpu_before[0] - before[0]) / (cpu_before[1] - before[1]))
 
 
+class ChipSensors:
+    """Reads the temperature sensors in the Mac's chip. It needs no password.
+
+    Apple has no official way to do this, so these are the same unofficial calls that other
+    temperature apps use. If they ever stop working, the page falls back to Normal, Warm and Hot.
+    """
+    TEMPERATURE = 15                  # the kind of reading to ask each sensor for
+
+    def __init__(self):
+        frameworks = "/System/Library/Frameworks/"
+        kit = ctypes.CDLL(frameworks + "IOKit.framework/IOKit")
+        core = ctypes.CDLL(frameworks + "CoreFoundation.framework/CoreFoundation")
+        thing, whole, big = ctypes.c_void_p, ctypes.c_int32, ctypes.c_int64
+
+        def call(library, name, answer, *asks):
+            function = getattr(library, name)
+            function.restype, function.argtypes = answer, asks
+            return function
+
+        self.services = call(kit, "IOHIDEventSystemClientCopyServices", thing, thing)
+        self.product = call(kit, "IOHIDServiceClientCopyProperty", thing, thing, thing)
+        self.event = call(kit, "IOHIDServiceClientCopyEvent", thing, thing, big, whole, big)
+        self.value = call(kit, "IOHIDEventGetFloatValue", ctypes.c_double, thing, whole)
+        self.count = call(core, "CFArrayGetCount", ctypes.c_long, thing)
+        self.item = call(core, "CFArrayGetValueAtIndex", thing, thing, ctypes.c_long)
+        self.letters = call(core, "CFStringGetCString", ctypes.c_bool, thing, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32)
+        self.release = call(core, "CFRelease", None, thing)
+        text = call(core, "CFStringCreateWithCString", thing, thing, ctypes.c_char_p, ctypes.c_uint32)
+        number = call(core, "CFNumberCreate", thing, thing, ctypes.c_long, thing)
+        table = call(core, "CFDictionaryCreate", thing, thing, thing, thing, ctypes.c_long, thing, thing)
+        self.utf8 = 0x08000100
+        self.name_key = text(None, b"Product", self.utf8)
+        # Only the temperature sensors: page 0xff00, usage 5.
+        keys = (thing * 2)(text(None, b"PrimaryUsagePage", self.utf8), text(None, b"PrimaryUsage", self.utf8))
+        values = (thing * 2)(*(number(None, 3, ctypes.byref(whole(n))) for n in (0xff00, 5)))
+        kinds = [ctypes.addressof(ctypes.c_char.in_dll(core, f"kCFTypeDictionary{k}CallBacks")) for k in ("Key", "Value")]
+        self.client = call(kit, "IOHIDEventSystemClientCreate", thing, thing)(None)
+        if not self.client:
+            raise OSError("no sensors")
+        call(kit, "IOHIDEventSystemClientSetMatching", None, thing, thing)(self.client, table(None, keys, values, 2, *kinds))
+
+    def hottest(self):
+        """The hottest spot in the chip in °C, or None. Everything named Copy has to be released again."""
+        found, services = [], self.services(self.client)
+        if not services:
+            return None
+        for i in range(self.count(services)):
+            sensor, letters = self.item(services, i), ctypes.create_string_buffer(100)
+            name = self.product(sensor, self.name_key)
+            if name:
+                self.letters(name, letters, len(letters), self.utf8)
+                self.release(name)
+            if b"tdie" not in letters.value:      # the chip itself, not the battery or storage
+                continue
+            event = self.event(sensor, self.TEMPERATURE, 0, 0)
+            if event:
+                found.append(self.value(event, self.TEMPERATURE << 16))
+                self.release(event)
+        self.release(services)
+        return max((t for t in found if 0 < t < 130), default=None)
+
+
+chip_sensors = None                   # made at the first reading; False if this Mac's can't be read
+chip_recent = []                      # the last few (time, °C)
+uses_fahrenheit = None
+
+
+def chip_temperature():
+    """The chip's temperature in °C, evened out over about 10 seconds because it jumps around, or None."""
+    global chip_sensors
+    try:
+        if chip_sensors is None:
+            chip_sensors = ChipSensors()
+        now, reading = time.time(), chip_sensors.hottest() if chip_sensors else None
+    except (OSError, AttributeError, ValueError):
+        chip_sensors = False
+        return None
+    if reading is None:
+        return None
+    chip_recent[:] = [(when, t) for when, t in chip_recent if now - 12 < when <= now] + [(now, reading)]
+    return sum(t for _, t in chip_recent) / len(chip_recent)
+
+
+def degrees(celsius):
+    """In the unit chosen in System Settings, or the one your region uses."""
+    global uses_fahrenheit
+    if uses_fahrenheit is None:
+        chosen = ask_mac("/usr/bin/defaults", "read", "-g", "AppleTemperatureUnit").strip()
+        region = ask_mac("/usr/bin/defaults", "read", "-g", "AppleLocale").strip()
+        uses_fahrenheit = chosen == "Fahrenheit" if chosen else bool(re.search(r"_US\b", region))
+    return f"{celsius * 9 / 5 + 32:.0f}°F" if uses_fahrenheit else f"{celsius:.0f}°C"
+
+
 def app_use():
     """Memory (bytes), processor use and number of open copies for each app, helpers included."""
     apps = {}
@@ -1765,9 +1876,12 @@ def gigabytes(size, unit=1024 ** 3):
     return f"{size:.0f} GB" if size >= 100 else f"{size:.1f} GB"
 
 
-def rate(value, watch, bad):
-    """Green, orange or red for a number that's worse the higher it is."""
-    return "critical" if value >= bad else "warning" if value >= watch else "good"
+LEVELS = ("good", "watch", "warning", "critical")     # green, yellow, orange, red
+
+
+def rate(value, *points):
+    """The color for a number that's worse the higher it is: yellow, orange and red start at the three points."""
+    return LEVELS[sum(value >= point for point in points)]
 
 
 def steady_warnings(found, now):
@@ -1805,6 +1919,8 @@ def read_mac(open_sessions):
                                             + pages["Pages wired down"] + pages["Pages occupied by compressor"])
         word, level = {"1": ("Normal", "good"), "2": ("High", "warning"), "4": ("Critical", "critical")}[
             facts["kern.memorystatus_vm_pressure_level"]]
+        if level == "good" and used >= .9 * int(facts["hw.memsize"]):
+            level = "watch"           # no pressure yet, but nearly full
         swap = re.search(r"used = ([\d.]+)M", facts.get("vm.swapusage", ""))
         numbers.update({"Memory pressure": word, "Memory used (GB)": in_gb(used),
                         "Memory total (GB)": in_gb(int(facts["hw.memsize"]))})
@@ -1814,7 +1930,7 @@ def read_mac(open_sessions):
              f"Memory pressure is {word.lower()}" + (
                  f"\n{gigabytes(float(swap[1]) * 1024 ** 2)} moved to disk to make room (swap)" if swap else ""),
              100 * used / int(facts["hw.memsize"]))
-        if level != "good":
+        if level in ("warning", "critical"):
             biggest = next((a for a in top if a["name"] != "Claude"), None)
             warnings["memory"] = "Your Mac is short on memory, so everything may slow down." + (
                 f" {biggest['name']} is using about {biggest['memory'] / 1024 ** 3:.0f} GB. "
@@ -1827,14 +1943,14 @@ def read_mac(open_sessions):
         busiest = max(apps.values(), key=lambda a: a["cpu"], default=None)
         numbers.update({"Processor (%)": cpu, "Busiest app": busiest["name"] if busiest else ""})
         tile("Processor", f"{cpu}%", busiest["name"] if busiest and busiest["cpu"] >= 20 else "",
-             rate(cpu, 70, 90), f"{busiest['name']} is using the most" if busiest else "", cpu)
+             rate(cpu, 50, 70, 90), f"{busiest['name']} is using the most" if busiest else "", cpu)
 
     if "Claude" in apps:
         share = apps["Claude"]["memory"] / int(facts.get("hw.memsize", 0) or 1e12)
         numbers["Claude memory (GB)"] = in_gb(apps["Claude"]["memory"])
         tile("Claude", gigabytes(apps["Claude"]["memory"]),
              f"{open_sessions} open",
-             rate(share, .4, .6),
+             rate(share, .3, .4, .6),
              f"Memory used by the Claude app and {open_sessions} open session{'' if open_sessions == 1 else 's'}",
              100 * share)
 
@@ -1842,8 +1958,18 @@ def read_mac(open_sessions):
     if heat:
         hot = int(heat[1])
         numbers["Heat"] = "Normal" if hot == 0 else "Warm" if hot == 1 else "Hot"
-        tile("Heat", "Normal" if hot == 0 else "Warm" if hot == 1 else "Hot", "",
-             rate(hot, 1, 2), "", (15, 60, 100)[min(hot, 2)])
+    temperature = chip_temperature()
+    if temperature is not None:
+        numbers["Chip temperature (°C)"] = round(temperature, 1)
+        coolest, hottest = TEMP_BAR
+        # If macOS itself says it's slowing down to cool off, that counts as red whatever the number.
+        tile("Temp", degrees(temperature), "slowed down" if heat and hot > 1 else "chip",
+             "critical" if heat and hot > 1 else rate(temperature, *TEMP_POINTS),
+             "The hottest spot in your Mac’s chip. Yellow from {}, orange from {}, red from {}".format(*map(degrees, TEMP_POINTS)),
+             100 * (temperature - coolest) / (hottest - coolest))
+    elif heat:
+        tile("Temp", numbers["Heat"], "", rate(hot, 1, 1, 2), "", (15, 60, 100)[min(hot, 2)])
+    if heat:
         if hot > 1:
             warnings["heat"] = "Your Mac is hot and is slowing itself down to cool off."
 
@@ -1854,7 +1980,7 @@ def read_mac(open_sessions):
         low = using and percent <= LOW_BATTERY
         numbers.update({"Battery (%)": percent, "Plugged in": "No" if using else "Yes"})
         tile("Battery", f"{percent}%", (left or "On battery") if using else "Plugged in",
-             rate(-percent, -40, -LOW_BATTERY) if using else "good", "", percent)
+             rate(-percent, -50, -30, -LOW_BATTERY) if using else "good", "", percent)
         if low:
             warnings["battery"] = f"Battery is at {percent}%. Plug in so your sessions aren’t cut off."
 
@@ -1863,7 +1989,7 @@ def read_mac(open_sessions):
         low = disk.free < LOW_DISK * 1000 ** 3
         numbers["Disk free (GB)"] = in_gb(disk.free, 1000 ** 3)
         tile("Disk space", gigabytes(disk.free, 1000 ** 3), "free",
-             rate(-disk.free, -100 * 1000 ** 3, 1 - LOW_DISK * 1000 ** 3), "", 100 * (1 - disk.free / disk.total))
+             rate(-disk.free, -100 * 1000 ** 3, -50 * 1000 ** 3, 1 - LOW_DISK * 1000 ** 3), "", 100 * (1 - disk.free / disk.total))
         if low:
             warnings["disk"] = f"Only {gigabytes(disk.free, 1000 ** 3)} of disk space is left."
     except OSError:
