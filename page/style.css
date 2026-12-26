@@ -9,6 +9,7 @@
   --hover: light-dark(#0000000a, #ffffff0d);
   --fill: light-dark(#0000000d, #ffffff13);
   --accent: light-dark(#1757ac, #6aabf1);
+  --paused: light-dark(#0f3f88, #4180d0);   /* a deeper blue than --accent, for sessions paused by a usage limit */
   --needs: light-dark(#b0501c, #fa832e);
   --finished: light-dark(#1a8633, #32d74b);
   --bad: light-dark(#d03b3b, #ff6159);
@@ -111,6 +112,12 @@ section.drop { border-radius: 10px; background: var(--hover); box-shadow: 0 0 0 
 .card.needs { --status: var(--needs); }
 .card.working { --status: var(--accent); }
 .card.finished { --status: var(--finished); }
+.card.paused { --status: var(--paused); }
+/* A paused session's dot is a small pause sign, and it doesn't blink */
+.card.paused::before {
+  width: 8px; height: 9px; top: 17px; border-radius: 1px;
+  background: linear-gradient(90deg, var(--status) 0 34%, transparent 34% 66%, var(--status) 66%);
+}
 .card:is(.needs, .working, .finished)::before {
   background: var(--status); box-shadow: 0 0 6px var(--status);
   animation: blink 2.8s ease-in-out infinite;
@@ -195,3 +202,86 @@ option { background: var(--raised); color: var(--text); }
 #send { background: var(--button); color: var(--on-button); }
 #stop { background: var(--fill); }
 #send:disabled { opacity: .35; cursor: default; }
+
+/* ---------- countdown to the next reset ---------- */
+
+#reset { width: 100%; margin-top: 12px; }
+#clocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.clock {
+  --ring: var(--accent);
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--ring) 7%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ring) 24%, transparent);
+  transition: background .4s, box-shadow .4s;
+}
+.clock.warning { --ring: var(--needs); }
+.clock.critical { --ring: var(--bad); }
+.clock.out { --ring: var(--paused); }
+.clock.fresh { --ring: var(--finished); animation: glow 1.8s ease-in-out 2; }
+@keyframes glow { 50% { box-shadow: inset 0 0 0 1px var(--finished), 0 0 16px color-mix(in srgb, var(--finished) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .clock { animation: none !important; } }
+.ring { flex: none; width: 40px; height: 40px; }
+.ring-track, .ring-fill { fill: none; stroke-width: 3.5; }
+.ring-track { stroke: var(--fill); }
+.ring-fill { stroke: var(--ring); stroke-linecap: round; transition: stroke-dasharray .8s ease; }
+.clock-words { min-width: 0; }
+.clock-words p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.digits { color: var(--text); font-size: 21px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+#window-toggle { display: block; margin-top: 6px; }
+#window { margin-top: 6px; padding: 12px 14px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+#window-span { margin-top: 10px; }
+#window-totals { margin: 2px 0 6px; font-weight: 500; }
+.done-item { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.done-item a:hover { text-decoration: underline; }
+.done-item .summary { margin-top: 2px; }
+.paused-item strong { color: var(--paused); }
+h3.sub { margin: 16px 0 4px; color: var(--soft); font-size: 12px; font-weight: 400; }
+.note { margin-top: 12px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.tab { padding: 3px 11px; border-radius: 99px; color: var(--soft); font-size: 12px; }
+.tab:hover { background: var(--fill); color: var(--text); }
+.tab[aria-pressed="true"] { background: var(--button); color: var(--on-button); }
+
+/* ---------- the history page ---------- */
+
+#history-page { padding: 0 12px; }
+.page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 10px 0 4px; }
+.page-head h2 { font-size: 18px; font-weight: 600; }
+#hist-summary { margin-bottom: 14px; color: var(--soft); }
+.chart-box { margin: 0 0 14px; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 2px; font-size: 12px; }
+.chart-head > span:first-child { font-size: 13px; font-weight: 600; }
+.chart-head .meta { margin-right: auto; }
+.chart { display: block; width: 100%; height: auto; overflow: visible; touch-action: pan-y; }
+.grid { stroke: var(--line); }
+.axis { fill: var(--soft); font: 10px var(--sans); }
+.line { fill: none; stroke: var(--series); stroke-width: 1.6; stroke-linejoin: round; }
+.area { fill: color-mix(in srgb, var(--series) 14%, transparent); }
+.bar { fill: color-mix(in srgb, var(--series) 75%, transparent); }
+.c-mem, .c-five { --series: var(--accent); }
+.c-cpu { --series: light-dark(#7148b8, #b18cf0); }
+.c-claude { --series: light-dark(#b4532f, #e08a66); }
+.c-working { --series: light-dark(#4b6584, #9fb3c8); }
+.c-week { --series: var(--paused); }
+.level-0 { --level: var(--finished); }
+.level-1 { --level: var(--needs); }
+.level-2 { --level: var(--bad); }
+.shade { fill: color-mix(in srgb, var(--level) 16%, transparent); }
+.limit-line { stroke: color-mix(in srgb, var(--level) 55%, transparent); stroke-dasharray: 3 3; }
+.cursor { stroke: var(--text); opacity: .45; pointer-events: none; }
+.pick { fill: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; }
+.strip-empty { fill: var(--fill); }
+.strip-part { fill: var(--level); opacity: .85; }
+.legend { display: flex; flex-wrap: wrap; gap: 10px; color: var(--soft); }
+.key::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 4px; border-radius: 2px; background: var(--series, var(--level)); }
+#hist-detail { min-height: 3em; margin: -6px 0 6px; white-space: pre-line; }
+.episode {
+  margin: 6px 0; padding: 10px 12px 10px 15px; border-radius: 10px; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--level) 7%, var(--bg)); box-shadow: inset 3px 0 0 var(--level);
+}
+.episode.picked { box-shadow: inset 3px 0 0 var(--level), inset 0 0 0 1px color-mix(in srgb, var(--level) 45%, transparent); }
+.episode-time { padding: 0; font-weight: 600; text-align: left; }
+.episode-time:hover { text-decoration: underline; }
+.cause { margin-top: 2px; }
+.page-foot { margin-top: 18px; }
+#history-link { display: inline-block; margin-top: 6px; }

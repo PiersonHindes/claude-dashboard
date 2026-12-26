@@ -18,10 +18,11 @@ import threading
 import time
 import uuid
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
+from zoneinfo import ZoneInfo
 
 PORT = int(os.environ.get("DASHBOARD_PORT", "4777"))
 CLAUDE = Path(os.environ.get("DASHBOARD_CLAUDE_DIR", str(Path.home() / ".claude")))
@@ -67,6 +68,16 @@ QUESTION_TOOLS = {"AskUserQuestion": "Asked you a question",
                   "ExitPlanMode": "Has a plan for you to approve"}
 ENDS_ASKING = "Its last message ends with a question"
 
+# What Claude Code writes in a session when your plan's usage runs out, in its older and newer wordings:
+# "Claude AI usage limit reached|1767225600", "5-hour limit reached ∙ resets 2pm",
+# "You've hit your 5-hour limit · resets 4pm (America/Indiana/Indianapolis)".
+LIMIT_HIT = re.compile(r"(?i)usage limit reached|limit reached|hit your [^.\n]{0,40}?limit|out of (?:extra )?usage")
+RESET_AT = re.compile(
+    r"(?i)\bresets?\s+(?:on\s+)?(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})"
+    r"(?:st|nd|rd|th)?,?\s+)?(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\b\.?"
+    r"(?:\s*\(([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\))?")
+MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+
 # Tools that have been seen writing a "call-started" entry. Only for these does a
 # missing entry suggest that the tool is held up waiting for permission.
 tools_that_log_start = set()
@@ -92,6 +103,50 @@ def as_time(value):
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
     except (AttributeError, TypeError, ValueError):
         return 0
+
+
+def reset_time(found, when):
+    """The moment a "resets 4pm" or "resets Dec 30, 9am" means, counted from when it was written. 0 if unclear."""
+    try:
+        zone = ZoneInfo(found[6]) if found[6] else None      # None: this Mac's own time zone
+    except (KeyError, ValueError, OSError):
+        zone = None
+    base = datetime.fromtimestamp(when or time.time(), zone)
+    if not 1 <= int(found[3]) <= 12 or int(found[4] or 0) > 59:
+        return 0
+    hour, minute = int(found[3]) % 12 + (12 if found[5].lower() == "p" else 0), int(found[4] or 0)
+    try:
+        moment = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if found[1]:
+            moment = moment.replace(month=MONTHS.index(found[1][:3].lower()) + 1, day=int(found[2]))
+            if moment < base - timedelta(days=1):
+                moment = moment.replace(year=moment.year + 1)
+        elif moment <= base:
+            moment += timedelta(days=1)
+    except ValueError:
+        return 0
+    return moment.timestamp()
+
+
+def limit_pause(text, when):
+    """If a message says your usage ran out: which limit, and when it resets (0 if it doesn't say)."""
+    if not LIMIT_HIT.search(text):
+        return None
+    name = "Weekly" if "week" in text.lower() else "5-hour"
+    stamp = re.search(r"\|(\d{10})\b", text)
+    if stamp:                         # the older wording doesn't say which limit
+        return {"limit": "", "resets": int(stamp[1])}
+    found = RESET_AT.search(text)
+    return {"limit": name, "resets": reset_time(found, when) if found else 0}
+
+
+def when_text(moment, now):
+    """"at 3:00 PM" today, or "on Tue at 3:00 PM" another day."""
+    day = datetime.fromtimestamp(moment)
+    clock = day.strftime("%I:%M %p").lstrip("0")
+    if day.date() == datetime.fromtimestamp(now).date():
+        return "at " + clock
+    return day.strftime("on %a ") + "at " + clock
 
 
 HIDDEN_NOTES = re.compile(
@@ -206,6 +261,7 @@ class Session:
         self.final_text = ""
         self.error = False
         self.waiting_tools = {}       # tool id -> {"name", "time"}
+        self.paused = None            # {"limit", "resets"} if it stopped because your usage ran out
 
     def update(self):
         info = self.path.stat()
@@ -295,7 +351,13 @@ class Session:
         self.error = entry.get("isApiErrorMessage") is True
         if self.error:
             self.turn_open = False
-        if text.strip():
+        # The note about running out is written by Claude Code itself, not by Claude. A short
+        # message is checked too, in case the format changes, but a long reply is just talk.
+        made_up = self.error or as_text(message.get("model")) == "<synthetic>"
+        self.paused = limit_pause(text, when) if text.strip() and (made_up or len(text.strip()) < 200) else None
+        if self.paused:
+            self.turn_open = False
+        elif text.strip():            # the summary keeps Claude's last real words
             self.final_text = text.strip()
             self.last_message = {"who": "Claude", "text": tidy(text)}
         for block in blocks:
@@ -324,6 +386,17 @@ class Session:
         if job and job.problem and self.last_active <= job.ended:
             return "needs", "Needs you", "Your last prompt from here had a problem", False
         age = now - self.last_active
+        if self.paused:
+            resets = self.pause_ends()
+            if (resets and now < resets) or age < DAY:
+                limit = (self.paused["limit"] + " limit") if self.paused["limit"] else "usage limit"
+                if resets and now < resets:
+                    reason = f"Paused until your {limit} resets {when_text(resets, now)}"
+                elif resets:
+                    reason = f"Your {limit} has reset. Send a message to pick it back up"
+                else:
+                    reason = f"Paused because your {limit} ran out"
+                return "paused", "Usage pause", reason, False
         live_status = as_text(live.get("status")) if live else ""
         asked = [t["name"] for t in self.waiting_tools.values() if t["name"] in QUESTION_TOOLS]
 
@@ -353,6 +426,16 @@ class Session:
         if self.turn_open:
             return "done", "Stopped", "Stopped partway through a reply", True
         return "done", "Finished", "Finished its last reply", True
+
+    def pause_ends(self):
+        """When the limit that paused it resets: from its own message, or else from your plan usage."""
+        if not self.paused:
+            return 0
+        if self.paused["resets"]:
+            return self.paused["resets"]
+        name = self.paused["limit"] or "5-hour"
+        limit = next((l for l in usage["limits"] if l["name"] == name), None)
+        return limit["resets"] if limit and (limit["resets"] or 0) > self.last_active else 0
 
     def asking(self, reason):
         """What it wants from you, in its own words. Empty if there are none."""
@@ -402,6 +485,7 @@ class Session:
             "lastActive": self.last_active or None,
             "group": group, "label": label, "reason": reason, "guess": guess,
             "question": self.asking(reason) if group == "needs" else "",
+            "resets": self.pause_ends() or None if group == "paused" else None,
             "summary": self.summary(),
             "inApp": self.path.stem in app_ids,
             "tokens": {"new": new, "reread": reread, "written": written} if self.usage else None,
@@ -739,7 +823,7 @@ def scan(for_page=True):
             else:
                 hidden += 1
         tell_apart(cards)
-        order = {"needs": 0, "working": 1, "done": 2}
+        order = {"needs": 0, "working": 1, "paused": 2, "done": 3}
         cards.sort(key=lambda c: (order[c["group"]], -c["lastActive"]))
         if active is None:            # first time: start with what's going on now
             active = [c["id"] for c in cards if c["group"] != "done"]
@@ -1010,6 +1094,221 @@ def open_history(_request):
     return {}
 
 
+# ---------- the history page: the saved files, read back as graphs ----------
+
+# How far back each choice on the page goes, and how much time one point on a graph stands for.
+RANGES = {"6h": (6 * 60 * 60, 60), "24h": (DAY, 5 * 60), "7d": (7 * DAY, 30 * 60), "30d": (30 * DAY, 2 * 60 * 60)}
+PRESSURE = {"Normal": 0, "High": 1, "Critical": 2}
+HEAT = {"Normal": 0, "Warm": 1, "Hot": 2}
+STRESS_GAP = 3 * 60           # readings closer together than this belong to the same stressed stretch
+WORKING_LASTS = 12 * 60       # a "Working" row counts for this long, unless a newer row says otherwise
+MAX_EPISODES = 30
+tables = {}                   # file -> what's been read of it, so each look reads only the new rows
+tables_lock = threading.Lock()
+
+
+def saved_text(value):
+    """A cell as it was meant: the dashboard puts ' in front of names that look like formulas."""
+    return value[1:] if value[:2] in ("'=", "'+", "'-", "'@") else value
+
+
+def saved_number(value):
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number == number and abs(number) < 1e15 else None    # leaves out "nan"
+
+
+def read_table(path):
+    """The rows of one history file as [(time, {column: cell})], oldest first."""
+    try:
+        info = path.stat()
+    except OSError:
+        return []
+    table = tables.get(path)
+    if not table or table["inode"] != info.st_ino or info.st_size < table["offset"]:
+        table = tables[path] = {"inode": info.st_ino, "offset": 0, "header": None, "rows": []}
+    if info.st_size > table["offset"]:
+        with open(path, "rb") as file:
+            file.seek(table["offset"])
+            data = file.read(info.st_size - table["offset"])
+        end = data.rfind(b"\n") + 1   # a row still being written waits for the next look
+        text = data[:end].decode("utf-8", errors="replace")
+        if table["offset"] == 0:
+            text = text.lstrip("\ufeff")
+        table["offset"] += end
+        for row in csv.reader(line.replace("\0", "") for line in text.splitlines()):
+            if table["header"] is None:
+                table["header"] = row
+                continue
+            try:
+                when = datetime.strptime(row[0], "%Y-%m-%d %H:%M:%S").timestamp()
+            except (IndexError, ValueError):
+                continue
+            table["rows"].append((when, {name: saved_text(cell) for name, cell in zip(table["header"], row)}))
+    return table["rows"]
+
+
+def saved_rows(subject, start, end):
+    """Saved rows about one subject from start to end, across monthly files."""
+    found, month = [], datetime.fromtimestamp(start).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    last = datetime.fromtimestamp(end)
+    with tables_lock:
+        while (month.year, month.month) <= (last.year, last.month):
+            rows = read_table(HISTORY / f"{subject}-{month:%Y-%m}.csv")
+            found += [(when, row) for when, row in rows if start <= when <= end]
+            month = (month + timedelta(days=32)).replace(day=1)
+        while len(tables) > 12:      # a year of files is plenty to keep in mind
+            del tables[next(iter(tables))]
+    return found
+
+
+def mac_reading(row):
+    """One saved Mac reading as numbers, with how stressed the Mac was: 0 fine, 1 stressed, 2 very."""
+    total, used = saved_number(row.get("Memory total (GB)")), saved_number(row.get("Memory used (GB)"))
+    claude, cpu = saved_number(row.get("Claude memory (GB)")), saved_number(row.get("Processor (%)"))
+    pressure, heat = PRESSURE.get(row.get("Memory pressure")), HEAT.get(row.get("Heat"))
+    share = 100 * claude / total if claude is not None and total else None
+    levels = [pressure or 0, heat or 0]
+    if cpu is not None:
+        levels.append(2 if cpu >= 90 else 1 if cpu >= 70 else 0)
+    if share is not None:
+        levels.append(2 if share >= 60 else 1 if share >= 40 else 0)
+    return {"mem": round(100 * used / total) if used is not None and total else None,
+            "memGB": used, "pressure": pressure, "cpu": cpu, "claude": claude, "share": share, "heat": heat,
+            "swap": saved_number(row.get("Swap (GB)")), "open": saved_number(row.get("Open sessions")),
+            "busy": row.get("Busiest app", ""), "big": row.get("Most memory: app", ""),
+            "bigGB": saved_number(row.get("Most memory (GB)")), "level": max(levels)}
+
+
+def session_rows(start, end):
+    """What each session was doing: {session id: [(time, status, tokens, name)]}, oldest first."""
+    found = {}
+    for when, row in saved_rows("sessions", start, end):
+        session_id = row.get("Session id", "")
+        if SESSION_ID.fullmatch(session_id):
+            tokens = sum(int(saved_number(row.get(k)) or 0) for k in ("New tokens", "Re-read tokens", "Written tokens"))
+            found.setdefault(session_id, []).append((when, row.get("Status", ""), tokens, row.get("Session", "")))
+    return found
+
+
+def working_spans(by_session):
+    """[(from, to, session id, name)] for each stretch a session was saved as Working."""
+    spans = []
+    for session_id, rows in by_session.items():
+        for i, (when, status, _tokens, name) in enumerate(rows):
+            if status == "Working":
+                ends = rows[i + 1][0] if i + 1 < len(rows) else when + WORKING_LASTS
+                spans.append((when, min(ends, when + WORKING_LASTS), session_id, name))
+    return spans
+
+
+def tokens_between(rows, start, end):
+    """How many tokens a session used from start to end, going by its saved rows."""
+    before = [tokens for when, _s, tokens, _n in rows if when < start]
+    during = [tokens for when, _s, tokens, _n in rows if start <= when <= end]
+    if not during:
+        return 0
+    return max(0, during[-1] - (before[-1] if before else during[0]))
+
+
+def stressed_stretches(readings, by_session, spans):
+    """Times the Mac was stressed for more than a moment, newest first, with what was going on."""
+    stretches, current = [], None
+    for when, reading in readings:
+        if reading["level"]:
+            if current and when - current["rows"][-1][0] <= STRESS_GAP:
+                current["rows"].append((when, reading))
+            else:
+                current = {"rows": [(when, reading)]}
+                stretches.append(current)
+    found = []
+    for stretch in stretches:
+        rows = [r for _, r in stretch["rows"]]
+        start, end = stretch["rows"][0][0], stretch["rows"][-1][0]
+        level = max(r["level"] for r in rows)
+        if len(rows) < 2 and level < 2:
+            continue                  # one reading alone is a spike
+        causes = []
+        worst = max((r["pressure"] or 0 for r in rows), default=0)
+        big = Counter(r["big"] for r in rows if r["big"]).most_common(1)
+        if worst:
+            peak = max((r["bigGB"] or 0 for r in rows if r["big"] == big[0][0]), default=0) if big else 0
+            open_now = max((r["open"] or 0 for r in rows), default=0)
+            causes.append(f"Memory pressure reached {'Critical' if worst == 2 else 'High'}"
+                          + (f". {big[0][0]} used the most memory, up to {peak:.1f} GB" if big else "")
+                          + (f", with {open_now:.0f} sessions open" if big and big[0][0] == "Claude" and open_now else ""))
+        hot = [r for r in rows if (r["cpu"] or 0) >= 70]
+        if hot:
+            busy = Counter(r["busy"] for r in hot if r["busy"]).most_common(1)
+            causes.append(f"Processor up to {max(r['cpu'] for r in hot):.0f}%"
+                          + (f", busiest app {busy[0][0]}" if busy else ""))
+        heat = max((r["heat"] or 0 for r in rows), default=0)
+        if heat:
+            causes.append("The Mac ran " + ("hot and slowed itself down" if heat == 2 else "warm"))
+        claude = [r for r in rows if (r["share"] or 0) >= 40]
+        if claude and not (worst and big and big[0][0] == "Claude"):     # already said above
+            top = max(claude, key=lambda r: r["claude"] or 0)
+            causes.append(f"Claude used up to {top['claude']:.1f} GB of memory"
+                          + (f" with {top['open']:.0f} sessions open" if top["open"] else ""))
+        working = {}
+        for began, ended, session_id, name in spans:
+            if began <= end + 60 and ended >= start:
+                working[session_id] = name
+        busy_sessions = sorted(({"name": name, "tokens": tokens_between(by_session.get(i, []), start, end + 60)}
+                                for i, name in working.items()), key=lambda s: -s["tokens"])
+        found.append({"start": start, "end": end + 60, "level": level, "causes": causes, "sessions": busy_sessions[:5],
+                      "more": max(0, len(busy_sessions) - 5)})
+    return found[::-1][:MAX_EPISODES]
+
+
+def history_page(span_name):
+    """Everything the history page draws, for the chosen stretch of time."""
+    if span_name not in RANGES:
+        span_name = "24h"
+    span, step = RANGES[span_name]
+    end = time.time()
+    start = end - span
+    readings = [(when, mac_reading(row)) for when, row in saved_rows("mac", start, end)]
+    by_session = session_rows(start - WORKING_LASTS, end)
+    spans = working_spans(by_session)
+    buckets = {}
+    for when, reading in readings:
+        bucket = buckets.setdefault(int((when - start) // step), {"rows": [], "ids": {}})
+        bucket["rows"].append(reading)
+    for began, ended, session_id, name in spans:
+        first, last = int((max(began, start) - start) // step), int((min(ended, end) - start) // step)
+        for index in range(max(0, first), last + 1):
+            buckets.setdefault(index, {"rows": [], "ids": {}})["ids"][session_id] = name
+    points = []
+    for index in sorted(buckets):
+        rows, names = buckets[index]["rows"], sorted(buckets[index]["ids"].values())
+        top = lambda key: max((r[key] for r in rows if r[key] is not None), default=None)
+        most = lambda key: (Counter(r[key] for r in rows if r[key]).most_common(1) or [("", 0)])[0][0]
+        points.append({"t": start + index * step, "mem": top("mem"), "pressure": top("pressure"), "cpu": top("cpu"),
+                       "claude": top("claude"), "heat": top("heat"), "swap": top("swap"), "open": top("open"),
+                       "busy": most("busy"), "big": most("big"), "level": top("level") if rows else None,
+                       "working": len(names), "names": names[:4], "readings": len(rows)})
+    usage_points, before = [], {}
+    for when, row in saved_rows("usage", start - 7 * DAY, end):
+        percent = saved_number(row.get("Used (%)"))
+        if percent is None or row.get("Limit") not in ("5-hour", "Weekly"):
+            continue
+        point = {"t": max(when, start), "limit": row["Limit"], "percent": percent}
+        # Of the readings from before the stretch, only the last of each limit matters: the line starts there.
+        if when < start:
+            before[row["Limit"]] = point
+        else:
+            usage_points.append(point)
+    usage_points = list(before.values()) + usage_points
+    episodes = stressed_stretches(readings, by_session, spans)
+    return {"range": span_name, "start": start, "end": end, "step": step, "theme": app_theme(),
+            "usage": current_usage(), "points": points, "usageLines": usage_points, "episodes": episodes,
+            "stressedMinutes": round(sum(e["end"] - e["start"] for e in episodes) / 60),
+            "saved": bool(readings)}
+
+
 def watch():
     """Keeps checking while the dashboard runs, even if the page is closed."""
     seen, first = {}, True            # what already needs you at the start is old news
@@ -1241,6 +1540,135 @@ def current_usage():
     if due:
         threading.Thread(target=check_usage, daemon=True).start()
     return dict(usage)
+
+
+# ---------- what got done in a usage window ----------
+
+# Everything here comes from what the session files already say: no prompt is sent, so it uses none of your limit.
+WINDOWS = {"5-hour": 5 * 60 * 60, "Weekly": 7 * DAY}
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+SHOW_DONE = 8                 # sessions listed in the breakdown, most active first
+activities = {}               # file -> Activity, so each look reads only what's new
+window_lock = threading.Lock()
+
+
+class Activity(Session):
+    """A session, plus when each thing in it happened, so any stretch of time can be counted."""
+
+    def reset(self):
+        super().reset()
+        self.typed = []               # when you wrote
+        self.replied = {}             # Claude's message id -> when it wrote text
+        self.tokens_at = {}           # message id -> when its tokens were used
+        self.edits = []               # (when, file) for each file change Claude asked to make
+        self.commits, self.prs = [], []
+        self.asked = ""               # the last thing you wrote
+        self.said = ""                # the last thing Claude wrote, not counting a note that usage ran out
+
+    def read_entry(self, entry):
+        typed, begun = self.last_typed, self.begun
+        super().read_entry(entry)
+        kind, when = entry.get("type"), as_time(entry.get("timestamp"))
+        if entry.get("isSidechain") is True or not when:
+            return
+        if self.last_typed > typed or (self.begun and not begun):
+            self.typed.append(when)
+            if self.last_message and self.last_message["who"] == "You":
+                self.asked = self.last_message["text"]
+        if kind != "assistant":
+            return
+        message = as_dict(entry.get("message"))
+        key = as_text(message.get("id")) or as_text(entry.get("uuid"))
+        blocks = content_blocks(message)
+        if key in self.usage:
+            self.tokens_at.setdefault(key, when)
+        if key and block_text(blocks).strip() and not self.paused and not self.error:
+            self.replied.setdefault(key, when)
+            self.said = block_text(blocks)
+        for block in blocks:
+            if block.get("type") != "tool_use":
+                continue
+            name, given = as_text(block.get("name")).split("__")[-1], as_dict(block.get("input"))
+            if name in EDIT_TOOLS:
+                file = as_text(given.get("file_path") or given.get("notebook_path"))
+                if file:
+                    self.edits.append((when, file))
+            elif name == "Bash":
+                command = as_text(given.get("command"))
+                if re.search(r"\bgit\b[^\n|;&]*\bcommit\b", command):
+                    self.commits.append(when)
+                if re.search(r"\bgh\s+pr\s+create\b", command):
+                    self.prs.append(when)
+
+    def counts(self, start, end):
+        inside = lambda when: start <= when < end
+        return {"typed": sum(map(inside, self.typed)),
+                "replies": sum(map(inside, self.replied.values())),
+                "tokens": sum(sum(self.usage[k]) for k, when in self.tokens_at.items() if inside(when) and k in self.usage),
+                "files": {file for when, file in self.edits if inside(when)},
+                "commits": sum(map(inside, self.commits)), "prs": sum(map(inside, self.prs))}
+
+
+def window_span(name):
+    """(start, end, sure) of the usage window that's running now. Without a reset time, the last 5 hours or 7 days."""
+    limit = next((l for l in usage["limits"] if l["name"] == name), None)
+    now = time.time()
+    if limit and (limit["resets"] or 0) > now:
+        return limit["resets"] - WINDOWS[name], limit["resets"], True
+    return now - WINDOWS[name], now, False
+
+
+def usage_window(request):
+    name = as_text(request.get("name"))
+    if name not in WINDOWS:
+        raise Refused("Unknown window.")
+    current_usage()
+    start, end, sure = window_span(name)
+    now = time.time()
+    with window_lock:
+        paths = set()
+        for path in (CLAUDE / "projects").glob("*/*.jsonl"):
+            try:
+                # The longest window, plus a day, so a session paused a while ago is still found.
+                if SESSION_ID.fullmatch(path.stem) and now - path.stat().st_mtime < WINDOWS["Weekly"] + DAY:
+                    paths.add(path)
+            except OSError:
+                continue
+        for gone in set(activities) - paths:
+            del activities[gone]
+        for path in paths:
+            try:
+                activities.setdefault(path, Activity(path)).update()
+            except OSError:
+                activities.pop(path, None)
+        with scan_lock:
+            live = running_sessions()[0]
+            update_app_ids()
+            ask_log.update()
+            done, paused, files = [], [], set()
+            for path, activity in activities.items():
+                if not activity.last_active:
+                    continue
+                counts = activity.counts(start, end)
+                busy = counts["typed"] or counts["replies"] or counts["files"] or counts["tokens"]
+                card = activity.card(live.get(path.stem), now) if busy or activity.paused else None
+                if busy:
+                    files |= counts["files"]
+                    done.append(dict(counts, files=len(counts["files"]), id=card["id"], name=card["name"],
+                                     title=card["title"], project=card["project"], label=card["label"],
+                                     group=card["group"], summary=brief(activity.recap or tidy(activity.said))))
+                if card and card["group"] == "paused":
+                    paused.append({"id": card["id"], "name": card["name"], "title": card["title"],
+                                   "project": card["project"], "reason": card["reason"], "resets": card["resets"],
+                                   "asked": tidy(activity.asked, 200)})
+    done.sort(key=lambda d: (-d["tokens"], -d["replies"]))
+    tell_apart(done)
+    tell_apart(paused)
+    totals = {key: sum(d[key] for d in done) for key in ("typed", "replies", "tokens", "commits", "prs")}
+    totals.update(sessions=len(done), files=len(files))
+    paused.sort(key=lambda p: p["resets"] or 0)
+    return {"name": name, "start": start, "end": end, "sure": sure, "totals": totals,
+            "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused}
 
 
 # ---------- how the Mac is doing ----------
@@ -1614,6 +2042,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/sessions":
                 return self.reply_json(200, scan())
+            if path == "/api/history-data":
+                return self.reply_json(200, history_page(parse_qs(query).get("range", [""])[0]))
+            if path == "/api/window":
+                try:
+                    return self.reply_json(200, usage_window({"name": parse_qs(query).get("name", [""])[0]}))
+                except Refused as reason:
+                    return self.reply_json(400, {"error": str(reason)})
             if path == "/api/search":
                 return self.reply_json(200, search(parse_qs(query).get("q", [""])[0]))
             if path == "/api/session":

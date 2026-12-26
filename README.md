@@ -30,6 +30,20 @@ The bars at the top show how much of your 5-hour and weekly limits you've used a
 with the same numbers as the Claude app. They're checked about once a minute while the page is open, and every 10 minutes otherwise.
 Checking doesn't use any of your limit.
 
+## Countdown to the reset
+
+Under the usage bars, two clocks count down to your next 5-hour and weekly reset. The ring fills as the window goes by,
+and the color follows how much you've used: blue is fine, orange is getting close, red is nearly out, and dark blue means you're out until the reset.
+
+Press **What got done this window** to see, for the current 5 hours or the current week:
+
+- each session you worked in, with how many messages you sent, Claude's replies, tokens, files Claude edited and commits it made
+- Claude's last words in each one, or its recap if it wrote one
+- **When it resets**: the sessions paused by the limit, and what you last asked each of them. They don't carry on by themselves,
+  so open one and send a message after the reset.
+
+All of this comes from what the session files already say. Nothing is sent to Claude, so it uses none of your limit.
+
 ## Your Mac
 
 The small colored bars under your usage show how your Mac is coping. Fuller means more in use, except Battery, which shows the charge left.
@@ -58,7 +72,7 @@ It's read every few seconds while the page is open, once a minute otherwise, and
 ## Saved history
 
 While the dashboard runs, it saves what it measures, even with the page closed.
-Press **Open saved history** at the bottom of the page to see the files. They're in the `history` folder here,
+Press **Open history** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
 and a double-click opens them in Numbers. There's one of each per month:
 
 - **mac**: memory, processor, Claude's memory, heat, battery and disk space, once a minute
@@ -67,6 +81,22 @@ and a double-click opens them in Numbers. There's one of each per month:
 
 Your messages and Claude's replies are never copied there. Claude Code already keeps those itself, and Search finds them.
 Nothing is deleted automatically. A month takes around 5 MB, and you can delete old files whenever you like.
+
+## The history page
+
+**Open history** shows the last 6 hours, 24 hours, 7 days or 30 days as graphs:
+
+- **Stress**: one strip that's green when your Mac was fine, orange when it was stressed and red when it was very stressed.
+  Stressed means memory pressure was High, the processor was over 70%, the Mac was warm, or Claude was using 40% of the memory.
+- **Memory used**, shaded where memory pressure was High or Critical, **Processor**, **Claude's memory**,
+  **Sessions working** and **Plan usage**.
+
+Rest the mouse on a graph to see that moment: memory, processor and the app using it most, the app using the most memory,
+and which sessions were working. On the longer ranges, each point is the busiest moment of a few minutes.
+
+Below the graphs, **When your Mac was stressed** lists each stretch that lasted more than a minute, newest first,
+with what likely caused it and which sessions were working then. Click a time to see that stretch on the graphs.
+Gaps in the graphs are times the dashboard wasn't running. **Show the saved files in Finder** opens the folder.
 
 ## Search
 
@@ -102,10 +132,11 @@ Keep the sessions you're working on at the top. Drag a card into **Active** to a
 or drag it within Active to change its place. The **Add to Active** and **Remove** buttons do the same.
 When you write a prompt in a session, here or in the Claude app, it moves to Active by itself.
 A brand new session asks you first. If you remove one, it stays out until you write in it again.
-Active sorts itself: sessions that need you come first, then finished ones, then ones still working.
+Active sorts itself: sessions that need you come first, then finished ones, then usage pauses, then ones still working.
 Dragging changes the order among sessions with the same status.
 
-The dots: orange needs you, blue is working, green is finished (in Active only), gray is finished, stopped or idle.
+The dots: orange needs you, blue is working, a dark blue pause sign is a usage pause, green is finished (in Active only),
+gray is finished, stopped or idle.
 
 ## Sending a prompt
 
@@ -134,6 +165,8 @@ Prompts use your normal Claude plan. Tools that belong to the Claude app, such a
   For sessions in the Claude app, permission requests show within a few seconds, because the app notes them in its log.
   For sessions in Terminal, it's a guess: Claude asked to use a tool and nothing has happened for 30 seconds.
 - **Working**: Claude is busy.
+- **Usage pause**: your plan's limit ran out partway through, so Claude stopped. The card says when the limit resets.
+  Once it has, send a message to carry on. These show in dark blue, with a pause sign, and don't send notifications.
 - **Finished, Stopped or Idle**: nothing is happening. Idle means no activity for over a day.
 
 **Best guess** means the status was worked out from recent activity, so it can be wrong.
