@@ -1208,11 +1208,14 @@ class History:
                 "Disk free (GB)", "Most memory: app", "Most memory (GB)", "Chip temperature (°C)"],
         "usage": ["Time", "Limit", "Used (%)", "Resets"],
         "sessions": ["Time", "Session", "Project", "Status", "Why", "New tokens", "Re-read tokens",
-                     "Written tokens", "Session id"]}
+                     "Written tokens", "Session id"],
+        # Only while the Mac is stressed: a sentence or two of what Claude said it was doing.
+        "stress": ["Time", "Session", "Doing", "Session id"]}
 
     def __init__(self, folder):
         self.folder = folder
         self.mac_at, self.limits = 0, {}
+        self.doing = {}               # session id -> what its last stress row said
         self.checked = set()          # files whose column names are up to date
         self.sessions = None          # session id -> what its last row said
 
@@ -1278,10 +1281,26 @@ class History:
             facts = dict(mac_numbers)
             if facts:
                 self.add("mac", now, [[facts.get(name, "") for name in self.COLUMNS["mac"][1:]]])
+                if mac_reading(facts)["level"]:
+                    self.record_doing(cards, now)
+                else:
+                    self.doing.clear()
         # The page asks for this once a minute. With the page closed, less often is enough.
         if now - usage_times["tried"] >= self.USAGE_WHEN_CLOSED or 0 < usage_times["failures"] < 3:
             current_usage()
         self.record_usage(now)
+
+    def record_doing(self, cards, now):
+        rows, working = [], [card for card in cards if card["group"] == "working"]
+        with window_lock:
+            if working:
+                read_activities(now)
+            for card in working:
+                doing = " ".join(doing_then(card["id"], now - 90, now, most=1))
+                if doing and self.doing.get(card["id"]) != doing:
+                    self.doing[card["id"]] = doing
+                    rows.append([card["name"], doing, card["id"]])
+        self.add("stress", now, rows)
 
     def record_usage(self, now):
         rows = []
@@ -1488,11 +1507,27 @@ def stressed_stretches(readings, by_session, spans):
         for began, ended, session_id, name in spans:
             if began <= end + 60 and ended >= start:
                 working[session_id] = name
-        busy_sessions = sorted(({"name": name, "tokens": tokens_between(by_session.get(i, []), start, end + 60)}
+        busy_sessions = sorted(({"id": i, "name": name, "tokens": tokens_between(by_session.get(i, []), start, end + 60)}
                                 for i, name in working.items()), key=lambda s: -s["tokens"])
         found.append({"start": start, "end": end + 60, "level": level, "causes": causes, "sessions": busy_sessions[:5],
                       "more": max(0, len(busy_sessions) - 5)})
     return found[::-1][:MAX_EPISODES]
+
+
+def add_doing(episodes):
+    """Adds what each session was doing in each stressed stretch: from the session itself while
+    Claude Code still has it, or else what was saved at the time."""
+    if not episodes:
+        return
+    saved = saved_rows("stress", min(e["start"] for e in episodes) - 60, time.time())
+    with window_lock:
+        read_activities(time.time())
+        for episode in episodes:
+            start, end = episode["start"] - 60, episode["end"]
+            for session in episode["sessions"]:
+                then = [row.get("Doing", "") for when, row in saved
+                        if start <= when <= end + 60 and row.get("Session id") == session["id"]]
+                session["doing"] = doing_then(session["id"], start, end) or list(dict.fromkeys(then))[-3:]
 
 
 def history_page(span_name):
@@ -1536,6 +1571,7 @@ def history_page(span_name):
             usage_points.append(point)
     usage_points = list(before.values()) + usage_points
     episodes = stressed_stretches(readings, by_session, spans)
+    add_doing(episodes)
     return {"range": span_name, "start": start, "end": end, "step": step, "theme": app_theme(),
             "usage": current_usage(), "points": points,
             "projects": usage_by_project(),
@@ -1842,6 +1878,7 @@ class Activity(Session):
         self.tokens_at = {}           # message id -> when its tokens were used
         self.edits = {}               # tool id -> (when, file) for each file change Claude asked to make
         self.commits, self.prs = {}, {}
+        self.stages = []              # each thing Claude said it was doing, with when its steps ran
         self.asked = ""               # the last thing you wrote
         self.recaps, self.says = {}, {}      # day -> Claude's last recap, and the last thing it wrote
         self.said = ""                # the last thing Claude wrote, not counting a note that usage ran out
@@ -1858,6 +1895,13 @@ class Activity(Session):
             self.typed[as_text(entry.get("uuid")) or str(when)] = when
             if self.last_message and self.last_message["who"] == "You":
                 self.asked = self.last_message["text"]
+        if kind == "user" and self.stages:
+            for block in content_blocks(as_dict(entry.get("message"))):
+                if block.get("type") == "tool_result":
+                    for stage in self.stages[-5:]:
+                        began = stage["running"].pop(as_text(block.get("tool_use_id")), None)
+                        if began:
+                            stage["steps"].append((began, when))
         if kind != "assistant":
             return
         message = as_dict(entry.get("message"))
@@ -1868,11 +1912,14 @@ class Activity(Session):
         if key and block_text(blocks).strip() and not self.paused and not self.error:
             self.replied.setdefault(key, when)
             self.said = self.says[work_day(when)] = block_text(blocks)
+            self.stages.append({"at": when, "text": brief(tidy(self.said)), "steps": [], "running": {}})
         for block in blocks:
             if block.get("type") != "tool_use":
                 continue
             name, given = as_text(block.get("name")).split("__")[-1], as_dict(block.get("input"))
             tool_id = as_text(block.get("id")) or f"{key} {len(self.edits)} {len(self.commits)}"
+            if self.stages:
+                self.stages[-1]["running"][tool_id] = when
             if name in EDIT_TOOLS:
                 file = as_text(given.get("file_path") or given.get("notebook_path"))
                 if file:
@@ -1944,26 +1991,54 @@ def daily_recap(days_ago):
     return {"theme": app_theme(), "usage": current_usage(), "ago": days_ago, "start": start, "done": done, "totals": totals}
 
 
+def read_activities(now):
+    """Brings the last week's sessions up to date. Only with window_lock held."""
+    paths = set()
+    for path in (CLAUDE / "projects").glob("*/*.jsonl"):
+        try:
+            # The longest window, plus a day, so a session paused a while ago is still found.
+            if SESSION_ID.fullmatch(path.stem) and now - path.stat().st_mtime < WINDOWS["Weekly"] + DAY:
+                paths.add(path)
+        except OSError:
+            continue
+    for gone in set(activities) - paths:
+        del activities[gone]
+    for path in paths:
+        try:
+            activities.setdefault(path, Activity(path)).update()
+        except OSError:
+            activities.pop(path, None)
+
+
+def doing_then(session_id, start, end, most=3):
+    """What Claude said it was doing in a session from start to end, in order. When that's more than
+    `most` things, the ones whose steps took longest. Only with window_lock held."""
+    found, latest = {}, None
+    for path, activity in activities.items():
+        if newest_id(path.stem) != newest_id(session_id):
+            continue
+        for stage in activity.stages:
+            if stage["at"] > end:
+                break
+            if stage["at"] > start - 10 * 60 and (not latest or stage["at"] >= latest["at"]):
+                latest = stage
+            # A step that never finished, say because you stopped it, counts for 10 minutes at most.
+            running = [(began, began + 10 * 60) for began in stage["running"].values()]
+            took = sum(max(0, min(ended, end) - max(began, start)) for began, ended in stage["steps"] + running)
+            if took:                  # a copied session has the same words again, so go by those
+                found[stage["text"]] = (stage["at"], took)
+    longest = sorted(found.items(), key=lambda item: -item[1][1])[:most]
+    if not longest and latest:
+        return [latest["text"]]
+    return [text for text, (at, _) in sorted(longest, key=lambda item: item[1][0])]
+
+
 def work_between(start, end, day=None):
     """What each session did from start to end, most tokens first, which ones are paused, and the totals.
     With a day, the summaries are what Claude wrote that day."""
     now = time.time()
     with window_lock:
-        paths = set()
-        for path in (CLAUDE / "projects").glob("*/*.jsonl"):
-            try:
-                # The longest window, plus a day, so a session paused a while ago is still found.
-                if SESSION_ID.fullmatch(path.stem) and now - path.stat().st_mtime < WINDOWS["Weekly"] + DAY:
-                    paths.add(path)
-            except OSError:
-                continue
-        for gone in set(activities) - paths:
-            del activities[gone]
-        for path in paths:
-            try:
-                activities.setdefault(path, Activity(path)).update()
-            except OSError:
-                activities.pop(path, None)
+        read_activities(now)
         with scan_lock:
             live = running_sessions()[0]
             update_app_ids()

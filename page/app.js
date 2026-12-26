@@ -1191,8 +1191,19 @@ function episodeItem(episode) {
   box.append(top);
   for (const cause of episode.causes) box.append(make("p", "cause", cause));
   if (episode.sessions.length) {
-    const names = episode.sessions.map((s) => s.name + (s.tokens ? ` (${short(s.tokens)} tokens)` : ""));
-    box.append(make("p", "meta", `Working then: ${names.join(", ")}${episode.more ? ` and ${episode.more} more` : ""}`));
+    box.append(make("p", "meta then", "What Claude was doing then:"));
+    for (const s of episode.sessions) {
+      const item = make("div", "doing");
+      const name = make("p");
+      name.append(make("strong", "", s.name));
+      if (s.tokens) name.append(make("span", "meta", ` · ${short(s.tokens)} tokens`));
+      item.append(name);
+      const list = make("ul");
+      for (const text of s.doing ?? []) addFormatted(list.appendChild(make("li")), text);
+      if (list.children.length) item.append(list);
+      box.append(item);
+    }
+    if (episode.more) box.append(make("p", "meta", `And ${plural(episode.more, "more session")}.`));
   } else {
     box.append(make("p", "meta", "No session was saved as working then, so it was probably something else on your Mac."));
   }

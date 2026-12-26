@@ -89,8 +89,9 @@ and a double-click opens them in Numbers. There's one of each per month:
 - **mac**: memory, processor, Claude's memory, chip temperature, battery and disk space, once a minute
 - **usage**: your 5-hour and weekly limits, each time they change
 - **sessions**: each session's name, status and tokens, when the status changes and every 10 minutes while tokens go up
+- **stress**: only while your Mac is stressed, a sentence or two of what Claude said it was doing in each working session
 
-Your messages and Claude's replies are never copied there. Claude Code already keeps those itself, and Search finds them.
+Apart from those, your messages and Claude's replies are never copied there. Claude Code already keeps those itself, and Search finds them.
 Nothing is deleted automatically. A month takes around 5 MB, and you can delete old files whenever you like.
 
 ## The history page
@@ -110,7 +111,8 @@ Rest the mouse on a graph to see that moment: memory, temperature, processor and
 and which sessions were working. On the longer ranges, each point is the busiest moment of a few minutes.
 
 Below the graphs, **When your Mac was stressed** lists each stretch that lasted more than a minute, newest first,
-with what likely caused it and which sessions were working then. Click a time to see that stretch on the graphs.
+with what likely caused it, which sessions were working and what Claude said it was doing in each.
+If there was a lot going on, you see the things that took longest. Click a time to see that stretch on the graphs.
 Gaps in the graphs are times the dashboard wasn't running. **Show the saved files in Finder** opens the folder.
 
 ## Daily recap
