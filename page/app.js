@@ -1047,10 +1047,11 @@ async function post(path, body) {
 
 // ---------- the history page ----------
 
-const RANGES = [["6h", "6 hours"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
+const RANGES = [["10m", "10 minutes"], ["30m", "30 minutes"], ["1h", "hour"], ["3h", "3 hours"], ["6h", "6 hours"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const CHART = { w: 700, h: 118, // the width is set to the space there is, so labels keep their size
   left: 38, right: 8, top: 8, bottom: 20 };
 const PRESSURES = ["Normal", "High", "Critical"];
+const STRESS = ["Fine", "Stressed", "Very stressed"];
 const HEATS = ["Normal", "Warm", "Hot"];
 let histRange = "24h";
 try { if (RANGES.some(([key]) => key === localStorage.getItem("range"))) histRange = localStorage.getItem("range"); } catch { /* fine */ }
@@ -1060,22 +1061,13 @@ let hist = null;     // what the page is showing
 let cursors = [];    // the line that follows the mouse, one per graph
 let picks = [];      // the shading for a stretch you clicked, one per graph
 
-function drawRanges() {
-  $("hist-ranges").replaceChildren(...RANGES.map(([key, label]) => {
-    const tab = make("button", "tab", label);
-    tab.type = "button";
-    tab.setAttribute("aria-pressed", key === histRange);
-    tab.addEventListener("click", () => {
-      histRange = key;
-      try { localStorage.setItem("range", key); } catch { /* fine */ }
-      drawRanges();
-      histAt = 0;
-      refresh();
-    });
-    return tab;
-  }));
-}
-drawRanges();
+for (const [key, label] of RANGES) $("hist-range").append(new Option(`Last ${label}`, key, false, key === histRange));
+$("hist-range").addEventListener("change", (event) => {
+  histRange = event.target.value;
+  try { localStorage.setItem("range", histRange); } catch { /* fine */ }
+  histAt = 0;
+  refresh();
+});
 
 // A round number just above the biggest value, so the scale reads easily.
 function roundUp(value) {
@@ -1085,7 +1077,7 @@ function roundUp(value) {
 
 function axisTime(seconds, span) {
   const when = new Date(seconds * 1000);
-  if (span <= 86400) return when.toLocaleTimeString([], { hour: "numeric" });
+  if (span <= 86400) return when.toLocaleTimeString([], { hour: "numeric", ...(span < 4 * 3600 && { minute: "2-digit" }) });
   return when.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
@@ -1169,12 +1161,7 @@ function chart(spec) {
   svg.append(pick, cursor);
   picks.push({ node: pick, x });
   cursors.push({ node: cursor, x });
-  svg.addEventListener("pointermove", (event) => {
-    const box = svg.getBoundingClientRect();
-    const t = start + (((event.clientX - box.left) / box.width) * w - left) / (w - left - right) * (end - start);
-    pointAt(t);
-  });
-  svg.addEventListener("pointerleave", () => pointAt(null));
+  followMouse(svg);
   if (spec.legend) {
     const legend = make("span", "legend");
     for (const [label, className] of spec.legend) legend.append(make("span", `key ${className}`, label));
@@ -1183,6 +1170,21 @@ function chart(spec) {
   box.append(head, svg);
   return box;
 }
+
+function followMouse(svg) {
+  const { w, left, right } = CHART;
+  const { start, end } = hist;
+  svg.addEventListener("pointermove", (event) => {
+    const box = svg.getBoundingClientRect();
+    const t = start + (((event.clientX - box.left) / box.width) * w - left) / (w - left - right) * (end - start);
+    pointAt(Math.min(end, Math.max(start, t)));
+  });
+  svg.addEventListener("pointerleave", () => pointAt(null));
+}
+
+// Like atTime, with the date too once a weekday could mean more than one day.
+const thenTime = (seconds) => (hist.end - hist.start < 7 * 86400 ? atTime(seconds)
+  : new Date(seconds * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
 
 // Follows the mouse across every graph at once, and says what was going on at that moment.
 function pointAt(t) {
@@ -1193,6 +1195,8 @@ function pointAt(t) {
     node.style.display = near ? "" : "none";
     if (near) { node.setAttribute("x1", x(point.t + hist.step / 2)); node.setAttribute("x2", x(point.t + hist.step / 2)); }
   }
+  const under = document.querySelector(".strip-time");
+  if (under) setText(under, t == null ? "" : `${thenTime(near ? point.t : t)} · ${near && point.level != null ? STRESS[point.level] : "nothing saved"}`);
   if (!near) return setText($("hist-detail"), hist.points.length ? "Rest the mouse on a graph to see what was going on then." : "");
   const facts = [];
   if (point.mem != null) facts.push(`Memory ${point.mem}%` + (point.pressure != null ? ` (${PRESSURES[point.pressure]})` : ""));
@@ -1201,7 +1205,7 @@ function pointAt(t) {
   if (point.claude != null) facts.push(`Claude ${point.claude} GB`);
   if (point.temp != null) facts.push(`Temp ${point.temp}°${hist.tempUnit}`);
   else if (point.heat) facts.push(`Temp ${HEATS[point.heat]}`);
-  let text = `${atTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
+  let text = `${thenTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
   if (point.working) text += `\nWorking: ${point.names.join(", ")}${point.working > point.names.length ? ` and ${point.working - point.names.length} more` : ""}`;
   setText($("hist-detail"), text);
 }
@@ -1230,11 +1234,21 @@ function stressStrip() {
   head.append(legend);
   const svg = shape("svg", { viewBox: `0 0 ${w} 16`, role: "img", "aria-label": "How stressed your Mac was over time" }, "chart strip");
   svg.append(shape("rect", { x: left, y: 3, width: w - left - right, height: 10, rx: 3 }, "strip-empty"));
-  for (const p of hist.points) {
-    if (p.level == null) continue;
-    svg.append(shape("rect", { x: x(p.t), y: 3, width: Math.max(1, x(p.t + step) - x(p.t)), height: 10 }, `strip-part level-${p.level}`));
-  }
-  box.append(head, svg);
+  const known = hist.points.filter((p) => p.level != null);
+  known.forEach((p, i) => {
+    // Readings come a little over a minute apart, so a single missed one isn't a gap.
+    const next = known[i + 1]?.t;
+    const until = Math.min(end, next && next - p.t < step * 2.5 ? next : p.t + step);
+    svg.append(shape("rect", { x: x(p.t), y: 3, width: Math.max(1, x(until) - x(p.t)), height: 10 }, `strip-part level-${p.level}`));
+  });
+  const pick = shape("rect", { x: 0, y: 0, width: 0, height: 16 }, "pick");
+  const cursor = shape("line", { x1: 0, x2: 0, y1: 0, y2: 16 }, "cursor");
+  pick.style.display = cursor.style.display = "none";
+  svg.append(pick, cursor);
+  picks.push({ node: pick, x });
+  cursors.push({ node: cursor, x });
+  followMouse(svg);
+  box.append(head, svg, make("p", "meta strip-time"));
   return box;
 }
 

@@ -103,7 +103,8 @@ Nothing is deleted automatically. A month takes around 5 MB, and you can delete 
 **Open history** starts with **Where your usage went**: each project's share of this week's tokens, with its biggest sessions.
 Tokens are a good guide to what uses up your limit, but not an exact match. Sessions are counted under the folder they started in.
 
-Below that, it shows the last 6 hours, 24 hours, 7 days or 30 days as graphs:
+Below that are graphs. Pick how far back they go from the drop-down at the top: 10 or 30 minutes, 1, 3, 6 or 24 hours, 7 days or 30 days.
+
 
 - **Stress**: one strip that's green when your Mac was fine, orange when it was stressed and red when it was very stressed.
   Stressed means memory pressure was High, the processor was over 70%, the Mac was warm, or Claude was using 40% of the memory.
@@ -111,7 +112,8 @@ Below that, it shows the last 6 hours, 24 hours, 7 days or 30 days as graphs:
   **Temp**, with dashed lines where it turns yellow, orange and red,
   **Sessions working** and **Plan usage**.
 
-Rest the mouse on a graph to see that moment: memory, temperature, processor and the app using it most, the app using the most memory,
+Rest the mouse on the stress strip to see the time and how your Mac was doing, right under it.
+A line marks the same moment on every graph. The text below the graphs has the rest: memory, temperature, processor and the app using it most, the app using the most memory,
 and which sessions were working. On the longer ranges, each point is the busiest moment of a few minutes.
 
 Below the graphs, **When your Mac was stressed** lists each stretch that lasted more than a minute, newest first,

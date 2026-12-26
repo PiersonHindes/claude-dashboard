@@ -278,6 +278,9 @@ h3.sub { margin: 16px 0 4px; color: var(--soft); font-size: 12px; font-weight: 4
 .limit-line { stroke: color-mix(in srgb, var(--level) 55%, transparent); stroke-dasharray: 3 3; }
 .cursor { stroke: var(--text); opacity: .45; pointer-events: none; }
 .pick { fill: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; }
+.strip-time { min-height: 1.5em; padding-left: 38px; font-variant-numeric: tabular-nums; }
+#hist-range { padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; }
+#hist-range:hover { background: var(--fill); }
 .strip-empty { fill: var(--fill); }
 .strip-part { fill: var(--level); opacity: .85; }
 .legend { display: flex; flex-wrap: wrap; gap: 10px; color: var(--soft); }

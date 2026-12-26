@@ -1347,7 +1347,8 @@ def open_history(_request):
 # ---------- the history page: the saved files, read back as graphs ----------
 
 # How far back each choice on the page goes, and how much time one point on a graph stands for.
-RANGES = {"6h": (6 * 60 * 60, 60), "24h": (DAY, 5 * 60), "7d": (7 * DAY, 30 * 60), "30d": (30 * DAY, 2 * 60 * 60)}
+RANGES = {"10m": (10 * 60, 60), "30m": (30 * 60, 60), "1h": (60 * 60, 60), "3h": (3 * 60 * 60, 60),
+          "6h": (6 * 60 * 60, 60), "24h": (DAY, 5 * 60), "7d": (7 * DAY, 30 * 60), "30d": (30 * DAY, 2 * 60 * 60)}
 PRESSURE = {"Normal": 0, "High": 1, "Critical": 2}
 HEAT = {"Normal": 0, "Warm": 1, "Hot": 2}
 STRESS_GAP = 3 * 60           # readings closer together than this belong to the same stressed stretch
