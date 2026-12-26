@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude dashboard</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1><a href="#">Claude dashboard</a></h1>
+  <button type="button" id="find" aria-label="Search all sessions" title="Search all sessions" aria-expanded="false" aria-controls="search-box">
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+  </button>
+  <p id="state" role="status">Loading…</p>
+  <div id="search-box" role="search" hidden>
+    <label class="sr-only" for="search">Search all sessions</label>
+    <input type="search" id="search" placeholder="Search all sessions" maxlength="200" autocomplete="off" spellcheck="false">
+  </div>
+  <p id="usage-note" class="meta" hidden></p>
+  <div id="usage" aria-label="Plan usage" role="group"></div>
+  <div id="mac-box">
+    <div id="mac" aria-label="Your Mac" role="group" hidden>
+      <div id="mac-warnings" role="status"></div>
+      <button type="button" id="mac-bars" aria-expanded="false" aria-controls="mac-more"></button>
+      <div id="mac-more" hidden>
+        <div id="mac-tiles"></div>
+        <p id="mac-top"></p>
+        <button type="button" id="mac-less" class="quiet">Show less</button>
+      </div>
+    </div>
+  </div>
+</header>
+<main id="groups"></main>
+<main id="results" hidden>
+  <p id="found" role="status"></p>
+  <div id="found-list"></div>
+</main>
+<main id="session" hidden>
+  <a class="back meta" href="#">← All sessions</a>
+  <div id="session-head"></div>
+  <div id="messages"></div>
+  <p id="job" role="status"></p>
+  <form id="composer">
+    <p id="copy-note" hidden>This session is open in the Claude app. Your prompt will continue in a copy, so the original stays as it is.</p>
+    <p id="send-error" role="alert"></p>
+    <label class="sr-only" for="prompt">Your prompt</label>
+    <textarea id="prompt" rows="2" placeholder="Reply to this session"></textarea>
+    <div class="controls">
+      <label class="sr-only" for="mode">Permissions</label>
+      <select id="mode">
+        <option value="manual">Careful: refuse anything that needs my OK</option>
+        <option value="auto">Automatic: let Claude act, with safety checks</option>
+      </select>
+      <button type="button" id="stop" hidden>Stop</button>
+      <button type="submit" id="send">Send</button>
+    </div>
+  </form>
+</main>
+<footer id="footer">
+  <p>Updates every few seconds. Rest the mouse on a status to see the reason for it. “Best guess” means it was worked out from recent activity, so it can be wrong.</p>
+  <p id="hidden"></p>
+  <button type="button" id="history" class="quiet">Open saved history</button>
+  <p id="history-note" role="status"></p>
+</footer>
+</body>
+</html>
