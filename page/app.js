@@ -17,7 +17,8 @@ let lastList = "";
 let open = null;   // the session being read: { id, size, head }
 let historyView = false; // the history page is showing
 let recapView = false; // the daily recap is showing
-const away = () => Boolean(open) || historyView || recapView; // the list isn't showing
+let periodView = false; // the period history is showing
+const away = () => Boolean(open) || historyView || recapView || periodView; // the list isn't showing
 let timer = 0;
 let listScroll = 0; // where the list was, for coming back to it
 
@@ -329,34 +330,25 @@ setInterval(() => document.querySelectorAll(".clock").forEach(tickClock), 1000);
 
 function drawClocks() {
   const limits = (usage?.limits ?? []).filter((limit) => CLOCKS[limit.name] && limit.resets);
-  $("reset").hidden = !limits.length || away();
   const low = limits.filter((limit) => 100 - limit.percent < CLOCKS[limit.name].under);
-  $("clocks").hidden = !low.length;
+  $("reset").hidden = !low.length || away();
   sync($("clocks"), low, (limit) => limit.name, clock);
 }
 
-// ---------- what got done this window ----------
+// ---------- the period history: what got done in this usage window ----------
 
 let windowName = "5-hour";
 let windowAt = 0;   // when the breakdown was last asked for
 let windowShown = "";
 
-function showWindow(show) {
-  $("window").hidden = !show;
-  $("window-toggle").setAttribute("aria-expanded", show);
-  try { localStorage.setItem("window", show ? "open" : ""); } catch { /* fine */ }
-  if (show) { windowAt = 0; refreshWindow(); }
-}
-$("window-toggle").addEventListener("click", () => showWindow($("window").hidden));
-for (const tab of document.querySelectorAll("#window .tab")) {
+for (const tab of document.querySelectorAll("#window-tabs .tab")) {
   tab.addEventListener("click", () => {
     windowName = tab.dataset.window;
-    document.querySelectorAll("#window .tab").forEach((other) => other.setAttribute("aria-pressed", other === tab));
+    document.querySelectorAll("#window-tabs .tab").forEach((other) => other.setAttribute("aria-pressed", other === tab));
     windowAt = 0;
     refreshWindow();
   });
 }
-try { if (localStorage.getItem("window") === "open") showWindow(true); } catch { /* fine */ }
 
 const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -429,15 +421,18 @@ function drawWindow(data) {
 }
 
 async function refreshWindow() {
-  if ($("window").hidden || $("reset").hidden) return;
   if (Date.now() - windowAt < 30000) return;
   windowAt = Date.now();
   const name = windowName;
   try {
     const text = await load(`/api/window?name=${encodeURIComponent(name)}`);
-    if (name !== windowName || !text || text === windowShown) return;
+    if (!periodView || name !== windowName || !text) return;
+    const data = JSON.parse(text);
+    useTheme(data.theme);
+    usage = data.usage;
+    if (text === windowShown) return;
     windowShown = text;
-    drawWindow(JSON.parse(text));
+    drawWindow(data);
   } catch {
     setText($("window-totals"), "This breakdown can’t be read right now.");
   }
@@ -1464,6 +1459,8 @@ async function refresh() {
       await refreshHistory();
     } else if (recapView) {
       await refreshRecap();
+    } else if (periodView) {
+      await refreshWindow();
     } else if (current) {
       const text = await load(`/api/session?id=${current.id}&size=${current.size ?? ""}`);
       if (open !== current) return;
@@ -1487,7 +1484,6 @@ async function refresh() {
         lastList = text;
       }
       if (!searchTimer) search();
-      refreshWindow();
     }
     drawUsage();
     drawClocks();
@@ -1514,17 +1510,20 @@ function route() {
   open = /^[0-9a-f-]{36}$/.test(id) ? { id, size: null } : null;
   historyView = id === "history";
   recapView = id === "recap";
+  periodView = id === "period";
   $("footer").hidden = $("mac-box").hidden = $("find").hidden = away();
   $("search-box").hidden = away() || !searchShown();
   showSearch();
   $("session").hidden = !open;
   $("history-page").hidden = !historyView;
   $("recap-page").hidden = !recapView;
+  $("period-page").hidden = !periodView;
   $("note-dialog").close();
   $("push-dialog").close();
   closeMenu();
   $("reset").hidden = true; // drawn again with the next update, if it belongs
   if (historyView) { histAt = 0; histShown = ""; document.title = "History · Claude dashboard"; }
+  if (periodView) { windowAt = 0; document.title = "Period history · Claude dashboard"; }
   if (recapView) { recapAgo = recapAt = 0; recapShown = ""; $("recap-done").replaceChildren(); setText($("recap-totals"), "Loading…"); drawRecapDays(); document.title = "Daily recap · Claude dashboard"; }
   lastList = "";
   if (open) {

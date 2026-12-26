@@ -45,7 +45,9 @@ When a limit is nearly used up, a clock under the usage bars counts down to its 
 and the weekly one when less than 5% is left. To change that, edit `CLOCKS` in `page/app.js`. The ring fills as the window goes by,
 and the color follows how much you've used: blue is fine, orange is getting close, red is nearly out, and dark blue means you're out until the reset.
 
-Press **What got done this window** to see, for the current 5 hours or the current week:
+## Period history
+
+Press **Period history** at the bottom of the page to see, for the current 5 hours or the current week:
 
 - each session you worked in, with how many messages you sent, Claude's replies, tokens, files Claude edited and commits it made
 - Claude's last words in each one, or its recap if it wrote one
@@ -86,7 +88,7 @@ It's read every few seconds while the page is open, once a minute otherwise, and
 ## Saved history
 
 While the dashboard runs, it saves what it measures, even with the page closed.
-Press **Open history** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
+Press **History** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
 and a double-click opens them in Numbers. There's one of each per month:
 
 - **mac**: memory, processor, Claude's memory, chip temperature, battery and disk space, once a minute
@@ -99,7 +101,7 @@ Nothing is deleted automatically. A month takes around 5 MB, and you can delete 
 
 ## The history page
 
-**Open history** starts with **Where your usage went**: each project's share of this week's tokens, with its biggest sessions.
+**History** starts with **Where your usage went**: each project's share of this week's tokens, with its biggest sessions.
 Tokens are a good guide to what uses up your limit, but not an exact match. Sessions are counted under the folder they started in.
 
 Below that are graphs. Pick how far back they go from the drop-down at the top: 10 or 30 minutes, 1, 3, 6 or 24 hours, 7 days or 30 days.

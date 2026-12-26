@@ -2057,11 +2057,12 @@ def usage_window(request):
     name = as_text(request.get("name"))
     if name not in WINDOWS:
         raise Refused("Unknown window.")
-    current_usage()
+    usage_now = current_usage()
     start, end, sure = window_span(name)
     done, paused, totals = work_between(start, end)
     return {"name": name, "start": start, "end": end, "sure": sure, "totals": totals,
-            "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused}
+            "done": done[:SHOW_DONE], "more": max(0, len(done) - SHOW_DONE), "paused": paused,
+            "usage": usage_now, "theme": app_theme()}
 
 
 def usage_details():

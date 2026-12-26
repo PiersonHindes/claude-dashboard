@@ -25,19 +25,6 @@
   </button>
   <div id="reset" hidden>
     <div id="clocks" aria-label="Time until your limits reset" role="group"></div>
-    <button type="button" id="window-toggle" class="quiet" aria-expanded="false" aria-controls="window">What got done this window</button>
-    <div id="window" hidden>
-      <div class="tabs" role="group" aria-label="Which window">
-        <button type="button" class="tab" data-window="5-hour" aria-pressed="true">5-hour window</button>
-        <button type="button" class="tab" data-window="Weekly" aria-pressed="false">This week</button>
-      </div>
-      <p id="window-span" class="meta"></p>
-      <p id="window-totals"></p>
-      <div id="window-done"></div>
-      <h3 class="sub">When it resets</h3>
-      <div id="window-paused"></div>
-      <p class="meta note">Made from what your session files already say, so it uses none of your limit.</p>
-    </div>
   </div>
   <div id="mac-box">
     <div id="mac" aria-label="Your Mac" role="group" hidden>
@@ -84,6 +71,22 @@
   <div id="recap-done"></div>
   <p class="meta note">Made from what Claude already wrote in your sessions, so it uses none of your limit. A day runs from 5 AM to 5 AM, so late nights stay together.</p>
 </main>
+<main id="period-page" hidden>
+  <a class="back meta" href="#">← All sessions</a>
+  <div class="page-head">
+    <h2>Period history</h2>
+    <div class="tabs" id="window-tabs" role="group" aria-label="Which period">
+      <button type="button" class="tab" data-window="5-hour" aria-pressed="true">5-hour window</button>
+      <button type="button" class="tab" data-window="Weekly" aria-pressed="false">This week</button>
+    </div>
+  </div>
+  <p id="window-span" class="meta"></p>
+  <p id="window-totals" role="status"></p>
+  <div id="window-done"></div>
+  <h3 class="sub">When it resets</h3>
+  <div id="window-paused"></div>
+  <p class="meta note">Made from what your session files already say, so it uses none of your limit.</p>
+</main>
 <main id="session" hidden>
   <a class="back meta" href="#">← All sessions</a>
   <div id="session-head"></div>
@@ -92,7 +95,7 @@
 <footer id="footer">
   <p>Updates every few seconds. Rest the mouse on a status to see the reason for it. “Best guess” means it was worked out from recent activity, so it can be wrong.</p>
   <p id="hidden"></p>
-  <p id="links"><a class="quiet" href="#recap">Daily recap</a><a class="quiet" href="#history">Open history</a></p>
+  <nav id="links" aria-label="More pages"><a href="#recap">Daily recap</a><a href="#history">History</a><a href="#period">Period history</a></nav>
 </footer>
 <div id="menu" role="menu" aria-label="Session" hidden></div>
 <dialog id="note-dialog" aria-labelledby="note-title">
