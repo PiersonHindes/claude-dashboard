@@ -16,7 +16,8 @@ const $ = (id) => document.getElementById(id);
 let lastList = "";
 let open = null;   // the session being read: { id, size, head }
 let historyView = false; // the history page is showing
-const away = () => Boolean(open) || historyView; // the list isn't showing
+let recapView = false; // the daily recap is showing
+const away = () => Boolean(open) || historyView || recapView; // the list isn't showing
 let timer = 0;
 let listScroll = 0; // where the list was, for coming back to it
 
@@ -188,6 +189,69 @@ function drawUsage() {
   $("usage-note").hidden = !notes[usage.status];
   const limits = usage.limits.map((limit) => ({ ...limit, left: limit.resets ? timeLeft(limit.resets) : "" }));
   sync($("usage"), limits, (limit) => limit.name, usageBar);
+  sync($("usage-boxes"), limits.map((limit) => ({ ...limit, tokens: tokensIn[limit.name] })), (limit) => limit.name, usageBox);
+  const none = !limits.length;
+  $("usage").hidden = none || usageOpen;
+  $("usage-more").hidden = none || !usageOpen;
+  refreshTokens();
+}
+
+// ---------- the usage details ----------
+
+let usageOpen = false;
+try { usageOpen = localStorage.getItem("usage") === "open"; } catch { /* fine */ }
+let tokensIn = {};  // limit -> tokens used and left
+let tokensAt = 0;
+
+function usageBox(limit) {
+  const box = usageBar(limit);
+  setText(box.querySelector("p span:last-child"), `${limit.percent}% used`); // the time left has its own row here
+  box.classList.add("usage-box");
+  const { forecast, tokens } = limit;
+  const weekly = limit.name.startsWith("Weekly");
+  const at = (seconds) => new Date(seconds * 1000).toLocaleString([], { ...(weekly && { weekday: "short" }), hour: "numeric", minute: "2-digit" });
+  const row = (name, value, why = "", look = "") => {
+    const line = make("p", `usage-row ${look}`);
+    line.title = why;
+    line.append(make("span", "meta", name), make("span", "", value));
+    box.append(line);
+  };
+  const over = forecast?.over ?? 0;
+  const basis = `Going by the last ${over >= 48 ? `${Math.round(over / 24)} days` : over > 1.5 ? `${Math.round(over)} hours` : `${Math.round(over * 60)} minutes`}.`;
+  if (limit.percent >= 100) row("Runs out", "used up", "", "soon");
+  else if (forecast?.end) row("Runs out", `~${at(forecast.end)}`, `${basis} It moves as you speed up or slow down.`, "soon");
+  else if (forecast) row("At reset", `~${forecast.atReset}% used`, `${basis} You won’t run out at this speed.`);
+  else if (limit.name in CLOCKS) row("Runs out", "too early to say", "It needs a bit more use to go by.");
+  if (forecast) row("Speed", `${forecast.perHour}% an hour`, basis);
+  if (tokens) {
+    row("Tokens used", short(tokens.used), `${tokens.used.toLocaleString()}, counting what Claude re-reads`);
+    if (tokens.left != null) row("Tokens left", `~${short(tokens.left)}`);
+    row("Your messages", tokens.typed.toLocaleString());
+  }
+  if (limit.resets) {
+    row("Resets", at(limit.resets));
+    row("Time left", limit.left.replace(" left", ""));
+  }
+  return box;
+}
+
+async function refreshTokens() {
+  if (!usageOpen || Date.now() - tokensAt < 30000) return;
+  tokensAt = Date.now();
+  try {
+    tokensIn = JSON.parse(await load("/api/usage-details"));
+    drawUsage();
+  } catch { /* the rest still shows; it's asked again later */ }
+}
+
+// Click the bars for the details, and the details for the bars.
+for (const [from, to] of [["usage", "usage-more"], ["usage-more", "usage"]]) {
+  $(from).addEventListener("click", (event) => {
+    usageOpen = from === "usage";
+    try { localStorage.setItem("usage", usageOpen ? "open" : ""); } catch { /* fine */ }
+    drawUsage();
+    if (!event.detail) $(to).focus({ preventScroll: true });
+  });
 }
 
 // ---------- countdown to the next reset ----------
@@ -409,6 +473,102 @@ async function openInClaude(id, note) {
   }
 }
 
+// The mark is a button: it shows what would be sent, and pushes only if you confirm.
+function unpushedMark(s) {
+  const { branch, commits, files } = s.unpushed;
+  const mark = make("button", "quiet unpushed", commits ? "Push to GitHub" : "Not on GitHub yet");
+  mark.type = "button";
+  const what = [commits && plural(commits, "commit"), files && plural(files, "changed file")].filter(Boolean).join(" and ");
+  mark.title = `Only on this Mac: ${what}${branch ? `\nBranch: ${branch}` : ""}`;
+  mark.addEventListener("click", () => askToPush(s));
+  return mark;
+}
+
+let toPush = null; // what the box is showing, and so exactly what Push would send
+async function askToPush(s) {
+  toPush = null;
+  setText($("push-title"), `Checking ${s.project}…`);
+  for (const id of ["push-where", "push-left", "push-problem"]) setText($(id), "");
+  $("push-list").replaceChildren();
+  $("push-yes").hidden = true;
+  setText($("push-cancel"), "Cancel");
+  $("push-dialog").showModal();
+  try {
+    const response = await fetch(`/api/unpushed?id=${s.id}`);
+    const found = await response.json();
+    if (!response.ok) throw new Error(found.error);
+    if (!$("push-dialog").open) return;
+    const { commits, files, titles, branch, project, head } = found;
+    const left = files ? `${plural(files, "changed file")} ${files === 1 ? "isn’t" : "aren’t"} committed yet, so ${files === 1 ? "it" : "they"} can’t be pushed from here. Ask Claude to commit ${files === 1 ? "it" : "them"} first.` : "";
+    setText($("push-left"), left);
+    if (commits && branch) {
+      toPush = { id: s.id, head, branch };
+      setText($("push-title"), `Push ${plural(commits, "commit")} to GitHub?`);
+      setText($("push-where"), `To ${project}, branch ${branch}`);
+      const shown = titles.slice(0, 5);
+      $("push-list").replaceChildren(...shown.map((title) => make("li", "", title)));
+      if (commits > shown.length) $("push-list").append(make("li", "meta", `and ${commits - shown.length} more`));
+      $("push-yes").hidden = $("push-yes").disabled = false;
+    } else {
+      setText($("push-title"), files || commits ? "Not ready to push" : "Everything is on GitHub");
+      if (commits) setText($("push-where"), "This project isn’t on a branch right now. Ask Claude to push it.");
+      setText($("push-cancel"), "Close");
+    }
+  } catch (problem) {
+    setText($("push-title"), "Couldn’t check this project");
+    setText($("push-problem"), problem.message);
+    setText($("push-cancel"), "Close");
+  }
+}
+$("push-cancel").addEventListener("click", () => $("push-dialog").close());
+$("push-yes").addEventListener("click", async () => {
+  if (!toPush) return;
+  const mine = toPush;
+  $("push-yes").disabled = true;
+  setText($("push-problem"), "");
+  setText($("push-title"), "Pushing…");
+  try {
+    const { commits, project } = await post("/api/push", mine);
+    if (toPush !== mine) return;
+    setText($("push-title"), `Pushed ${plural(commits, "commit")} to ${project}`);
+    $("push-yes").hidden = true;
+    setText($("push-where"), "");
+    $("push-list").replaceChildren();
+  } catch (problem) {
+    if (toPush !== mine) return;
+    setText($("push-title"), "Not pushed");
+    setText($("push-problem"), problem.message || "The dashboard didn’t answer.");
+    $("push-yes").hidden = true;
+  }
+  setText($("push-cancel"), "Close");
+  lastList = "";
+  refresh();
+});
+
+// The note box is separate from the cards, so they can keep updating while you type.
+let noteFor = "";
+function editNote(s) {
+  noteFor = s.id;
+  setText($("note-title"), `Note on ${s.name}`);
+  $("note-text").value = s.note;
+  $("note-delete").hidden = !s.note;
+  setText($("note-problem"), "");
+  $("note-dialog").showModal();
+}
+async function saveNote(text) {
+  try {
+    await post("/api/note", { id: noteFor, text });
+    $("note-dialog").close();
+    lastList = lastFound = "";
+    refresh();
+  } catch (problem) {
+    setText($("note-problem"), problem.message || "Your note couldn’t be saved.");
+  }
+}
+$("note-form").addEventListener("submit", (event) => { event.preventDefault(); saveNote($("note-text").value); });
+$("note-delete").addEventListener("click", () => saveNote(""));
+$("note-cancel").addEventListener("click", () => $("note-dialog").close());
+
 function card(s) {
   const box = make("article", `card ${s.group}`);
   box.dataset.group = s.section;
@@ -444,6 +604,13 @@ function card(s) {
     title.prepend(make("span", "badge", "New"), " ");
   }
 
+  if (s.note) {
+    const note = make("button", "note-line", s.note);
+    note.type = "button";
+    note.title = "Your note. Click to change it.";
+    note.addEventListener("click", () => editNote(s));
+    box.append(note);
+  }
   if (s.question) box.append(make("p", "question", s.question));
   if (s.match) {
     const match = make("p", "summary");
@@ -457,10 +624,12 @@ function card(s) {
   }
   const below = make("div", "below");
   if (s.tokens) below.append(tokenText(s.tokens));
+  if (s.unpushed) below.append(unpushedMark(s));
   const actions = make("div", "actions");
   const isActive = s.section === "active";
   const move = quietButton(isActive ? "Remove" : "Add to Active", () => moveCard(s.id, !isActive, "", true));
   if (isActive) move.setAttribute("aria-label", "Remove from Active");
+  if (!s.note) actions.append(quietButton("Note", () => editNote(s)));
   if (!isNew && s.section !== "found") actions.append(move);
   below.append(actions);
   box.append(below);
@@ -865,10 +1034,11 @@ async function post(path, body) {
 
 // ---------- the history page ----------
 
-const RANGES = [["6h", "6 hours"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
+const RANGES = [["10m", "10 minutes"], ["30m", "30 minutes"], ["1h", "hour"], ["3h", "3 hours"], ["6h", "6 hours"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
 const CHART = { w: 700, h: 118, // the width is set to the space there is, so labels keep their size
   left: 38, right: 8, top: 8, bottom: 20 };
 const PRESSURES = ["Normal", "High", "Critical"];
+const STRESS = ["Fine", "Stressed", "Very stressed"];
 const HEATS = ["Normal", "Warm", "Hot"];
 let histRange = "24h";
 try { if (RANGES.some(([key]) => key === localStorage.getItem("range"))) histRange = localStorage.getItem("range"); } catch { /* fine */ }
@@ -878,22 +1048,13 @@ let hist = null;     // what the page is showing
 let cursors = [];    // the line that follows the mouse, one per graph
 let picks = [];      // the shading for a stretch you clicked, one per graph
 
-function drawRanges() {
-  $("hist-ranges").replaceChildren(...RANGES.map(([key, label]) => {
-    const tab = make("button", "tab", label);
-    tab.type = "button";
-    tab.setAttribute("aria-pressed", key === histRange);
-    tab.addEventListener("click", () => {
-      histRange = key;
-      try { localStorage.setItem("range", key); } catch { /* fine */ }
-      drawRanges();
-      histAt = 0;
-      refresh();
-    });
-    return tab;
-  }));
-}
-drawRanges();
+for (const [key, label] of RANGES) $("hist-range").append(new Option(`Last ${label}`, key, false, key === histRange));
+$("hist-range").addEventListener("change", (event) => {
+  histRange = event.target.value;
+  try { localStorage.setItem("range", histRange); } catch { /* fine */ }
+  histAt = 0;
+  refresh();
+});
 
 // A round number just above the biggest value, so the scale reads easily.
 function roundUp(value) {
@@ -903,7 +1064,7 @@ function roundUp(value) {
 
 function axisTime(seconds, span) {
   const when = new Date(seconds * 1000);
-  if (span <= 86400) return when.toLocaleTimeString([], { hour: "numeric" });
+  if (span <= 86400) return when.toLocaleTimeString([], { hour: "numeric", ...(span < 4 * 3600 && { minute: "2-digit" }) });
   return when.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
@@ -987,12 +1148,7 @@ function chart(spec) {
   svg.append(pick, cursor);
   picks.push({ node: pick, x });
   cursors.push({ node: cursor, x });
-  svg.addEventListener("pointermove", (event) => {
-    const box = svg.getBoundingClientRect();
-    const t = start + (((event.clientX - box.left) / box.width) * w - left) / (w - left - right) * (end - start);
-    pointAt(t);
-  });
-  svg.addEventListener("pointerleave", () => pointAt(null));
+  followMouse(svg);
   if (spec.legend) {
     const legend = make("span", "legend");
     for (const [label, className] of spec.legend) legend.append(make("span", `key ${className}`, label));
@@ -1001,6 +1157,21 @@ function chart(spec) {
   box.append(head, svg);
   return box;
 }
+
+function followMouse(svg) {
+  const { w, left, right } = CHART;
+  const { start, end } = hist;
+  svg.addEventListener("pointermove", (event) => {
+    const box = svg.getBoundingClientRect();
+    const t = start + (((event.clientX - box.left) / box.width) * w - left) / (w - left - right) * (end - start);
+    pointAt(Math.min(end, Math.max(start, t)));
+  });
+  svg.addEventListener("pointerleave", () => pointAt(null));
+}
+
+// Like atTime, with the date too once a weekday could mean more than one day.
+const thenTime = (seconds) => (hist.end - hist.start < 7 * 86400 ? atTime(seconds)
+  : new Date(seconds * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
 
 // Follows the mouse across every graph at once, and says what was going on at that moment.
 function pointAt(t) {
@@ -1011,6 +1182,8 @@ function pointAt(t) {
     node.style.display = near ? "" : "none";
     if (near) { node.setAttribute("x1", x(point.t + hist.step / 2)); node.setAttribute("x2", x(point.t + hist.step / 2)); }
   }
+  const under = document.querySelector(".strip-time");
+  if (under) setText(under, t == null ? "" : `${thenTime(near ? point.t : t)} · ${near && point.level != null ? STRESS[point.level] : "nothing saved"}`);
   if (!near) return setText($("hist-detail"), hist.points.length ? "Rest the mouse on a graph to see what was going on then." : "");
   const facts = [];
   if (point.mem != null) facts.push(`Memory ${point.mem}%` + (point.pressure != null ? ` (${PRESSURES[point.pressure]})` : ""));
@@ -1019,7 +1192,7 @@ function pointAt(t) {
   if (point.claude != null) facts.push(`Claude ${point.claude} GB`);
   if (point.temp != null) facts.push(`Temp ${point.temp}°${hist.tempUnit}`);
   else if (point.heat) facts.push(`Temp ${HEATS[point.heat]}`);
-  let text = `${atTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
+  let text = `${thenTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
   if (point.working) text += `\nWorking: ${point.names.join(", ")}${point.working > point.names.length ? ` and ${point.working - point.names.length} more` : ""}`;
   setText($("hist-detail"), text);
 }
@@ -1048,11 +1221,21 @@ function stressStrip() {
   head.append(legend);
   const svg = shape("svg", { viewBox: `0 0 ${w} 16`, role: "img", "aria-label": "How stressed your Mac was over time" }, "chart strip");
   svg.append(shape("rect", { x: left, y: 3, width: w - left - right, height: 10, rx: 3 }, "strip-empty"));
-  for (const p of hist.points) {
-    if (p.level == null) continue;
-    svg.append(shape("rect", { x: x(p.t), y: 3, width: Math.max(1, x(p.t + step) - x(p.t)), height: 10 }, `strip-part level-${p.level}`));
-  }
-  box.append(head, svg);
+  const known = hist.points.filter((p) => p.level != null);
+  known.forEach((p, i) => {
+    // Readings come a little over a minute apart, so a single missed one isn't a gap.
+    const next = known[i + 1]?.t;
+    const until = Math.min(end, next && next - p.t < step * 2.5 ? next : p.t + step);
+    svg.append(shape("rect", { x: x(p.t), y: 3, width: Math.max(1, x(until) - x(p.t)), height: 10 }, `strip-part level-${p.level}`));
+  });
+  const pick = shape("rect", { x: 0, y: 0, width: 0, height: 16 }, "pick");
+  const cursor = shape("line", { x1: 0, x2: 0, y1: 0, y2: 16 }, "cursor");
+  pick.style.display = cursor.style.display = "none";
+  svg.append(pick, cursor);
+  picks.push({ node: pick, x });
+  cursors.push({ node: cursor, x });
+  followMouse(svg);
+  box.append(head, svg, make("p", "meta strip-time"));
   return box;
 }
 
@@ -1073,16 +1256,50 @@ function episodeItem(episode) {
   box.append(top);
   for (const cause of episode.causes) box.append(make("p", "cause", cause));
   if (episode.sessions.length) {
-    const names = episode.sessions.map((s) => s.name + (s.tokens ? ` (${short(s.tokens)} tokens)` : ""));
-    box.append(make("p", "meta", `Working then: ${names.join(", ")}${episode.more ? ` and ${episode.more} more` : ""}`));
+    box.append(make("p", "meta then", "What Claude was doing then:"));
+    for (const s of episode.sessions) {
+      const item = make("div", "doing");
+      const name = make("p");
+      name.append(make("strong", "", s.name));
+      if (s.tokens) name.append(make("span", "meta", ` · ${short(s.tokens)} tokens`));
+      item.append(name);
+      const list = make("ul");
+      for (const text of s.doing ?? []) addFormatted(list.appendChild(make("li")), text);
+      if (list.children.length) item.append(list);
+      box.append(item);
+    }
+    if (episode.more) box.append(make("p", "meta", `And ${plural(episode.more, "more session")}.`));
   } else {
     box.append(make("p", "meta", "No session was saved as working then, so it was probably something else on your Mac."));
   }
   return box;
 }
 
+const SPENT_ROWS = 6;
+function drawSpent({ list, total, start, sure }) {
+  setText($("spent-title"), `Where your usage went ${sure ? `since ${atTime(start)}, when your week began` : "in the last 7 days"}`);
+  const rows = list.slice(0, SPENT_ROWS);
+  const rest = list.slice(SPENT_ROWS);
+  if (rest.length) rows.push({ name: "Everything else", tokens: rest.reduce((sum, p) => sum + p.tokens, 0), sessions: rest.map((p) => p.name) });
+  sync($("spent"), rows.length ? rows.map((p) => ({ ...p, total })) : [{ name: "" }], (p) => p.name, (p) => {
+    if (!p.name) return make("p", "meta", "Nothing yet this week.");
+    const box = make("div", "spent-row");
+    const top = make("p");
+    const share = (100 * p.tokens) / p.total;
+    top.append(make("strong", "", p.name), make("span", "meta", `${share < 1 ? "under 1" : Math.round(share)}% · ${short(p.tokens)} tokens`));
+    const track = make("div", "track");
+    const fill = make("div");
+    fill.style.width = `${Math.max(1, share)}%`;
+    track.append(fill);
+    const more = p.sessions.length - 3;
+    box.append(top, track, make("p", "meta", p.sessions.slice(0, 3).join(", ") + (more > 0 ? ` and ${more} more` : "")));
+    return box;
+  });
+}
+
 function drawHistory(data) {
   hist = data;
+  drawSpent(data.projects);
   CHART.w = Math.min(900, Math.max(300, $("hist-charts").clientWidth || 700));
   cursors = [];
   picks = [];
@@ -1137,6 +1354,42 @@ async function refreshHistory() {
   }
 }
 
+// ---------- the daily recap ----------
+
+let recapAgo = 0;
+let recapAt = 0;
+let recapShown = "";
+
+function drawRecapDays() {
+  $("recap-days").replaceChildren(...[0, 1, 2, 3, 4, 5, 6].map((ago) => {
+    const day = new Date(Date.now() - 5 * 3600000); // days begin at 5 AM
+    day.setDate(day.getDate() - ago);
+    const tab = make("button", "tab", ago === 0 ? "Today" : ago === 1 ? "Yesterday" : day.toLocaleDateString([], { weekday: "short" }));
+    tab.type = "button";
+    tab.title = day.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+    tab.setAttribute("aria-pressed", ago === recapAgo);
+    tab.addEventListener("click", () => { recapAgo = ago; recapAt = 0; drawRecapDays(); refresh(); });
+    return tab;
+  }));
+}
+
+async function refreshRecap() {
+  if (Date.now() - recapAt < 30000) return;
+  recapAt = Date.now();
+  const ago = recapAgo;
+  const text = await load(`/api/recap?ago=${ago}`);
+  if (!recapView || ago !== recapAgo || !text) return;
+  const data = JSON.parse(text);
+  useTheme(data.theme);
+  usage = data.usage;
+  if (recapShown === text) return;
+  recapShown = text;
+  const t = data.totals;
+  setText($("recap-totals"), t.sessions ? [plural(t.sessions, "session"), plural(t.typed, "message") + " from you",
+    `${short(t.tokens)} tokens`, t.commits ? plural(t.commits, "commit") : ""].filter(Boolean).join(" · ") : "Nothing that day.");
+  sync($("recap-done"), data.done, (d) => d.id, doneItem);
+}
+
 // ---------- keeping the page up to date ----------
 
 async function load(path) {
@@ -1154,6 +1407,8 @@ async function refresh() {
   try {
     if (historyView) {
       await refreshHistory();
+    } else if (recapView) {
+      await refreshRecap();
     } else if (current) {
       const text = await load(`/api/session?id=${current.id}&size=${current.size ?? ""}`);
       if (open !== current) return;
@@ -1184,6 +1439,7 @@ async function refresh() {
     blinkTogether();
     document.querySelectorAll("time").forEach((t) => setText(t, ago(Number(t.dataset.at))));
   } catch {
+    if (recapView) recapAt = 0; // try again at the next update
     if (open !== current || historyView) {
       if (historyView) setText($("hist-summary"), "The history can’t be read right now. Is the dashboard still running?");
       if (open !== current) return;
@@ -1202,13 +1458,18 @@ function route() {
   if (!away()) listScroll = scrollY;
   open = /^[0-9a-f-]{36}$/.test(id) ? { id, size: null } : null;
   historyView = id === "history";
+  recapView = id === "recap";
   $("footer").hidden = $("mac-box").hidden = $("find").hidden = away();
   $("search-box").hidden = away() || !searchShown();
   showSearch();
   $("session").hidden = !open;
   $("history-page").hidden = !historyView;
+  $("recap-page").hidden = !recapView;
+  $("note-dialog").close();
+  $("push-dialog").close();
   $("reset").hidden = true; // drawn again with the next update, if it belongs
   if (historyView) { histAt = 0; histShown = ""; document.title = "History · Claude dashboard"; }
+  if (recapView) { recapAgo = recapAt = 0; recapShown = ""; $("recap-done").replaceChildren(); setText($("recap-totals"), "Loading…"); drawRecapDays(); document.title = "Daily recap · Claude dashboard"; }
   lastList = "";
   if (open) {
     $("session-head").replaceChildren();
