@@ -258,10 +258,12 @@ h3.sub { margin: 16px 0 4px; color: var(--soft); font-size: 12px; font-weight: 4
 .bar { fill: color-mix(in srgb, var(--series) 75%, transparent); }
 .c-mem, .c-five { --series: var(--accent); }
 .c-cpu { --series: light-dark(#7148b8, #b18cf0); }
+.c-temp { --series: light-dark(#0f766e, #4fd1c5); }
 .c-claude { --series: light-dark(#b4532f, #e08a66); }
 .c-working { --series: light-dark(#4b6584, #9fb3c8); }
 .c-week { --series: var(--paused); }
 .level-0 { --level: var(--finished); }
+.level-watch { --level: var(--watch); }
 .level-1 { --level: var(--needs); }
 .level-2 { --level: var(--bad); }
 .shade { fill: color-mix(in srgb, var(--level) 16%, transparent); }

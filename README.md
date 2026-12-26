@@ -97,9 +97,10 @@ Nothing is deleted automatically. A month takes around 5 MB, and you can delete 
 - **Stress**: one strip that's green when your Mac was fine, orange when it was stressed and red when it was very stressed.
   Stressed means memory pressure was High, the processor was over 70%, the Mac was warm, or Claude was using 40% of the memory.
 - **Memory used**, shaded where memory pressure was High or Critical, **Processor**, **Claude's memory**,
+  **Temp**, with dashed lines where it turns yellow, orange and red,
   **Sessions working** and **Plan usage**.
 
-Rest the mouse on a graph to see that moment: memory, processor and the app using it most, the app using the most memory,
+Rest the mouse on a graph to see that moment: memory, temperature, processor and the app using it most, the app using the most memory,
 and which sessions were working. On the longer ranges, each point is the busiest moment of a few minutes.
 
 Below the graphs, **When your Mac was stressed** lists each stretch that lasted more than a minute, newest first,
