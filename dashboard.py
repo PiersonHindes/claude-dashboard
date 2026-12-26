@@ -1778,9 +1778,9 @@ def read_limits(answer):
     return limits
 
 
-# How far back to look for how fast you're going, how much of that is needed to judge it, how much
-# sooner than the reset it must run out to be worth saying, and what to round the time to. In seconds.
-PACE = {"5-hour": (60 * 60, 15 * 60, 15 * 60, 10 * 60), "Weekly": (DAY, 6 * 60 * 60, 3 * 60 * 60, 60 * 60)}
+# How far back to look for how fast you're going, how much of that is needed to judge it, and what to
+# round the time to. In seconds.
+PACE = {"5-hour": (60 * 60, 15 * 60, 10 * 60), "Weekly": (DAY, 6 * 60 * 60, 60 * 60)}
 STARTED = time.time()
 
 
@@ -1817,24 +1817,10 @@ def forecast(limit, now):
     lately = recent_use(limit, now)
     if not lately:
         return None
-    speed, step = lately[0] / lately[1], PACE[limit["name"]][3]
+    speed, step = lately[0] / lately[1], PACE[limit["name"]][2]
     at_reset = limit["percent"] + speed * (limit["resets"] - now)
     return {"over": round(lately[1] / 3600, 1), "perHour": round(speed * 3600, 1), "atReset": round(at_reset) if at_reset < 100 else None,
             "end": round((now + (100 - limit["percent"]) / speed) / step) * step if at_reset >= 100 else None}
-
-
-def runs_out(limit, now):
-    """When this limit runs out at the speed you've been going, or None if that's not worth a warning."""
-    lately = recent_use(limit, now)
-    if not lately or limit["percent"] < 20 or lately[0] < 5:
-        return None
-    name, percent, resets = limit["name"], limit["percent"], limit["resets"]
-    sooner, step = PACE[name][2:]
-    end = now + (100 - percent) * lately[1] / lately[0]
-    showing = any(l["name"] == name and l.get("runsOut") for l in usage["limits"])
-    if end > resets - (0 if showing else sooner):     # once it shows, it doesn't flicker at the edge
-        return None
-    return round(end / step) * step
 
 
 def check_usage():
@@ -1843,7 +1829,6 @@ def check_usage():
         limits = read_limits(answer)
         if limits:
             for limit in limits:
-                limit["runsOut"] = runs_out(limit, time.time())
                 limit["forecast"] = forecast(limit, time.time())
             usage.update(status="ok", limits=limits)
         elif answer.get("rate_limits_available") is False:

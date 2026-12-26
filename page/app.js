@@ -193,7 +193,6 @@ function drawUsage() {
   const none = !limits.length;
   $("usage").hidden = none || usageOpen;
   $("usage-more").hidden = none || !usageOpen;
-  drawPace();
   refreshTokens();
 }
 
@@ -220,7 +219,7 @@ function usageBox(limit) {
   const over = forecast?.over ?? 0;
   const basis = `Going by the last ${over >= 48 ? `${Math.round(over / 24)} days` : over > 1.5 ? `${Math.round(over)} hours` : `${Math.round(over * 60)} minutes`}.`;
   if (limit.percent >= 100) row("Runs out", "used up", "", "soon");
-  else if (limit.runsOut || forecast?.end) row("Runs out", `~${at(limit.runsOut || forecast.end)}`, `${basis} It moves as you speed up or slow down.`, "soon");
+  else if (forecast?.end) row("Runs out", `~${at(forecast.end)}`, `${basis} It moves as you speed up or slow down.`, "soon");
   else if (forecast) row("At reset", `~${forecast.atReset}% used`, `${basis} You won’t run out at this speed.`);
   else if (limit.name in CLOCKS) row("Runs out", "too early to say", "It needs a bit more use to go by.");
   if (forecast) row("Speed", `${forecast.perHour}% an hour`, basis);
@@ -252,18 +251,6 @@ for (const [from, to] of [["usage", "usage-more"], ["usage-more", "usage"]]) {
     try { localStorage.setItem("usage", usageOpen ? "open" : ""); } catch { /* fine */ }
     drawUsage();
     if (!event.detail) $(to).focus({ preventScroll: true });
-  });
-}
-
-// Only there when you're on track to run out before the reset.
-function drawPace() {
-  // The details already say it.
-  const soon = usageOpen ? [] : usage.limits.filter((limit) => limit.runsOut && limit.runsOut > Date.now() / 1000 && limit.percent < 100);
-  sync($("pace"), soon.map(({ name, runsOut, resets }) => ({ name, runsOut, resets })), (s) => s.name, (s) => {
-    const when = new Date(s.runsOut * 1000).toLocaleString([], s.name === "Weekly" ? { weekday: "long", hour: "numeric" } : { hour: "numeric", minute: "2-digit" });
-    const line = make("p", "", `At this rate, your ${s.name === "Weekly" ? "weekly" : "5-hour"} limit runs out around ${when}.`);
-    line.title = `Going by how much you’ve used in the last ${s.name === "Weekly" ? "day" : "hour"}.\nIt resets ${new Date(s.resets * 1000).toLocaleString()}.`;
-    return line;
   });
 }
 
