@@ -42,6 +42,7 @@ The prediction goes by the last hour for the 5-hour limit and the last day for t
 ## Refreshing
 
 The page updates itself every few seconds. To refresh it right away, scroll up again when you're already at the top.
+A green check mark next to the title says it's done.
 That also checks your usage and the GitHub marks early, which can take a few seconds more to show.
 
 ## Countdown to the reset
