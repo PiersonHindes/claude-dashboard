@@ -1,7 +1,7 @@
 # Claude dashboard
 
-A page on your Mac that shows your recent Claude Code sessions. You can see a summary of each one,
-open it to read every message, and send it a prompt.
+A page on your Mac that shows your recent Claude Code sessions. You can see what each one is doing,
+and click it to open the chat in Claude.
 
 ## Start it
 
@@ -22,7 +22,6 @@ Then open <http://127.0.0.1:4777>. The page updates itself every few seconds.
 
 Quit **Claude Dashboard** from the Dock (right-click, then Quit).
 If you started it in Terminal, press **Ctrl+C** in that window. Closing the window also stops it.
-Any prompt still being answered is stopped too.
 
 ## Plan usage
 
@@ -108,15 +107,23 @@ Click a result to open it, just like a card. Press Esc or the magnifying glass a
 
 Click a card. If you use split view, the session opens in the main (left) pane
 and your other panes stay as they are. If it's already showing, the app just moves to it.
-Copies made by this dashboard aren't in the app, so clicking one opens it in the dashboard instead.
+Sessions you started in Terminal aren't in the app, so clicking one shows its messages in the dashboard instead.
 
 The session you have open in the Claude app is highlighted. In split view, it's the one you last clicked in.
+
+### Keep it next to your chats
+
+1. Ask Claude to open the dashboard in its browser pane, or open a browser pane there and go to `localhost:4777`.
+2. Right-click the pane's **Claude dashboard** tab and choose **Move to new window**.
+3. Make that window narrow and put it beside the main Claude window.
+
+Now a click opens the chat in the main window, and the dashboard stays where it is.
+Without step 2 the dashboard belongs to one chat, so it goes out of sight when you open another.
 
 ## New sessions
 
 When you start a session, it appears at the very top with a **New** label and asks if you want it in Active.
 Choose **Add to Active** or **Not now**, or drag it into Active. It stays at the top until you answer, or for a day.
-Copies made by sending a prompt from here count as new sessions too.
 
 ## Notifications
 
@@ -130,33 +137,13 @@ The Claude app has its own notifications too, so you may see two for one request
 
 Keep the sessions you're working on at the top. Drag a card into **Active** to add it, drag it out to remove it,
 or drag it within Active to change its place. The **Add to Active** and **Remove** buttons do the same.
-When you write a prompt in a session, here or in the Claude app, it moves to Active by itself.
+When you write a prompt in a session, it moves to Active by itself.
 A brand new session asks you first. If you remove one, it stays out until you write in it again.
 Active sorts itself: sessions that need you come first, then finished ones, then usage pauses, then ones still working.
 Dragging changes the order among sessions with the same status.
 
 The dots: orange needs you, blue is working, a dark blue pause sign is a usage pause, green is finished (in Active only),
 gray is finished, stopped or idle.
-
-## Sending a prompt
-
-Press **Read or prompt here** on a card, type in the box at the bottom, and press Send (or Cmd+Enter).
-
-- **If the session is open in the Claude app**, your prompt continues in a **copy**, named "… (copy)".
-  Two programs writing to one conversation could tangle it. The original doesn't change, and it won't see the copy's messages.
-  Both work in the same project folder, though, so file changes made by the copy are real.
-- **If it isn't open**, your prompt goes into the session itself.
-- **If it's busy**, wait until it finishes.
-- **If Claude can't start**, your text goes back in the box so you can try again.
-
-Claude starts in the folder where the session began, which is also the folder shown on its card.
-
-Permissions go back to Careful each time you open a session:
-
-- **Careful**: Claude can answer, but anything that needs your OK is refused. The page tells you what was refused.
-- **Automatic**: Claude Code's auto mode. Claude can change files and run commands, with its own safety checks.
-
-Prompts use your normal Claude plan. Tools that belong to the Claude app, such as its built-in browser, may not work from here.
 
 ## What the statuses mean
 
@@ -186,15 +173,14 @@ Permission requests in Terminal sessions are the hardest to spot, and some may b
 - Conversations show all your messages and Claude's replies. Tool use is shortened to notes like "Used Bash ×3".
 - "Tokens" includes Claude re-reading the conversation at every step, so the total gets big fast.
   Hover over it for the breakdown. Work done by helper agents isn't counted.
-- Only your account on this Mac can open the page. Your prompts go to Claude, as they do in the app,
-  and Claude Code asks Anthropic for your usage. Nothing else is sent anywhere.
+- Only your account on this Mac can open the page. Claude Code asks Anthropic for your usage. Nothing else is sent anywhere.
 - It uses the same colors as the Claude app, and follows the light or dark setting you use there.
 - The page shows your conversations, so take care when sharing your screen.
 - Claude Code's file format can change in an update. If the page looks wrong afterwards, that's the likely cause.
 
 ## Files
 
-- `dashboard.py`: reads the session files, serves the page and hands prompts to Claude Code
+- `dashboard.py`: reads the session files, and serves the page
 - `active.json`: remembers which sessions are in Active (ids only)
 - `history/`: the saved measurements
 - `known.json`: remembers which sessions you've already been asked about (ids only)

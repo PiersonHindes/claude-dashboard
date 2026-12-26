@@ -157,7 +157,7 @@ h3 a::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
 .summary.brief { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .below { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
 
-button, select, textarea { font: inherit; color: inherit; border: 0; border-radius: 8px; background: none; }
+button { font: inherit; color: inherit; border: 0; border-radius: 8px; background: none; }
 button { cursor: pointer; }
 /* Sits above the card's own click area */
 .quiet { position: relative; margin: 0 -8px; padding: 3px 8px; color: var(--soft); font-size: 12px; }
@@ -181,28 +181,6 @@ button { cursor: pointer; }
 .text code { padding: 1px 4px; background: var(--fill); border-radius: 4px; }
 .link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
 .tool-note { margin: 10px 0; color: var(--soft); font-size: 12px; overflow-wrap: anywhere; }
-#job { min-height: 21px; margin: 14px 0; color: var(--soft); font-size: 13px; }
-#job.problem, #send-error { color: var(--needs); }
-
-#composer {
-  position: sticky; bottom: 12px; padding: 10px 12px;
-  background: var(--raised); border: 1px solid var(--line); border-radius: 16px;
-  box-shadow: 0 0 0 12px var(--bg);
-}
-#composer:focus-within { border-color: light-dark(#0003, #ffffff33); }
-textarea { display: block; width: 100%; min-height: 44px; padding: 2px 4px; resize: none; field-sizing: content; max-height: 40vh; outline: none; }
-textarea::placeholder { color: var(--soft); opacity: 1; }
-#copy-note, #send-error { padding: 0 4px 8px; color: var(--soft); font-size: 12px; }
-#send-error:empty { display: none; }
-.controls { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-select { flex: 0 1 auto; min-width: 0; margin-right: auto; padding: 5px 4px; color: var(--soft); font-size: 12px; text-overflow: ellipsis; }
-select:hover { background: var(--fill); color: var(--text); }
-option { background: var(--raised); color: var(--text); }
-#send, #stop { flex: none; padding: 5px 14px; font-weight: 500; }
-#send { background: var(--button); color: var(--on-button); }
-#stop { background: var(--fill); }
-#send:disabled { opacity: .35; cursor: default; }
-
 /* ---------- countdown to the next reset ---------- */
 
 #reset { width: 100%; margin-top: 12px; }
@@ -227,6 +205,15 @@ option { background: var(--raised); color: var(--text); }
 .clock-words { min-width: 0; }
 .clock-words p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .digits { color: var(--text); font-size: 21px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+/* In a narrow pane both clocks share one row. The rest is in the tooltip. */
+@media (max-width: 560px) {
+  #reset { margin-top: 10px; }
+  #clocks { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .clock { gap: 9px; padding: 6px 8px; border-radius: 10px; }
+  .ring { width: 26px; height: 26px; }
+  .digits { font-size: 15px; line-height: 1.3; }
+  .clock-mood, .clock .wide { display: none; }
+}
 #window-toggle { display: block; margin-top: 6px; }
 #window { margin-top: 6px; padding: 12px 14px; border-radius: 12px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
 #window-span { margin-top: 10px; }

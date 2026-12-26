@@ -14,13 +14,11 @@ const NAMES = { you: "You", claude: "Claude", other: "Sent to Claude" };
 const $ = (id) => document.getElementById(id);
 
 let lastList = "";
-let open = null;   // the session being read: { id, size, head, follow }
+let open = null;   // the session being read: { id, size, head }
 let historyView = false; // the history page is showing
 const away = () => Boolean(open) || historyView; // the list isn't showing
 let timer = 0;
 let listScroll = 0; // where the list was, for coming back to it
-const drafts = {}; // unsent text, kept per session
-const returned = new Set(); // failed prompts already put back in the box
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -231,7 +229,9 @@ function clock(limit) {
   const words = make("div", "clock-words");
   const digits = make("p", "digits");
   const below = make("p", "meta clock-mood");
-  words.append(make("p", "meta", `${label} · ${limit.name === "Weekly" ? "week" : "5 hours"}`), digits, below);
+  const name = make("p", "meta", label);
+  name.append(make("span", "wide", ` · ${limit.name === "Weekly" ? "week" : "5 hours"}`));
+  words.append(name, digits, below);
   box.append(ring, words);
   box.title = `${limit.name}: ${limit.percent}% used\nResets ${new Date(limit.resets * 1000).toLocaleString()}`;
   box.dataset.mood = `Resets ${resetTime(limit.resets)} · ${limit.percent}% used · ${mood(limit.percent)}`;
@@ -295,17 +295,29 @@ function doneFacts(d) {
   return facts.join(" · ");
 }
 
+// A session's name. It opens the chat in Claude, or here if the app doesn't have it.
+function sessionLink(s, note) {
+  const link = make("a", "", s.name);
+  link.href = `#${s.id}`;
+  link.title = s.title + (s.inApp ? "\nOpen in Claude" : "");
+  if (s.inApp) {
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      openInClaude(s.id, note);
+    });
+  }
+  return link;
+}
+
 function doneItem(d) {
   const box = make("article", "done-item");
   const top = make("p");
-  const link = make("a", "", d.name);
-  link.href = `#${d.id}`;
-  link.title = d.title;
+  const facts = make("p", "meta", doneFacts(d));
   const strong = make("strong");
-  strong.append(link);
+  strong.append(sessionLink(d, facts));
   top.append(strong);
   top.append(make("span", "meta", ` · ${d.project}`));
-  box.append(top, make("p", "meta", doneFacts(d)));
+  box.append(top, facts);
   if (d.summary) box.append(make("p", "summary brief", d.summary));
   return box;
 }
@@ -313,14 +325,12 @@ function doneItem(d) {
 function pausedItem(p) {
   const box = make("article", "done-item paused-item");
   const top = make("p");
-  const link = make("a", "", p.name);
-  link.href = `#${p.id}`;
-  link.title = p.title;
+  const reason = make("p", "meta", p.reason);
   const strong = make("strong");
-  strong.append(link);
+  strong.append(sessionLink(p, reason));
   top.append(strong);
   top.append(make("span", "meta", ` · ${p.project}`));
-  box.append(top, make("p", "meta", p.reason));
+  box.append(top, reason);
   if (p.asked) box.append(make("p", "summary brief", `You last asked: ${p.asked}`));
   return box;
 }
@@ -440,7 +450,6 @@ function card(s) {
   const move = quietButton(isActive ? "Remove" : "Add to Active", () => moveCard(s.id, !isActive, "", true));
   if (isActive) move.setAttribute("aria-label", "Remove from Active");
   if (!isNew && s.section !== "found") actions.append(move);
-  if (s.inApp) actions.append(quietButton("Read or prompt here", () => { location.hash = s.id; }));
   below.append(actions);
   box.append(below);
   if (isNew) {
@@ -812,9 +821,8 @@ function drawHead(s) {
 }
 
 function drawSession(data) {
-  const running = Boolean(data.job?.running);
-  // Follow new messages only if you are at the very end, or have just sent one.
-  const follow = open.size === null || open.follow || innerHeight + scrollY > document.documentElement.scrollHeight - 30;
+  // Follow new messages only if you are at the very end.
+  const follow = open.size === null || innerHeight + scrollY > document.documentElement.scrollHeight - 30;
 
   keepPlace("#messages > *", () => {
     const head = JSON.stringify(data.card);
@@ -823,34 +831,13 @@ function drawSession(data) {
       open.head = head;
     }
     if (data.messages) {
-      const none = !data.messages.length && !running;
+      const none = !data.messages.length;
       sync($("messages"), none ? [{ who: "tools", text: "No messages yet." }] : data.messages, (m, i) => i, message);
       open.size = data.size;
     }
   });
 
-  // If a prompt never reached Claude, give it back so it can be sent again.
-  const unsent = !running && data.job?.unsent;
-  if (unsent && !returned.has(data.job.started) && !$("prompt").value) {
-    returned.add(data.job.started);
-    $("prompt").value = drafts[open.id] = unsent;
-  }
-
-  const busy = running || (data.live && data.card?.group === "working");
-  let note = "";
-  if (running) note = "Claude is working on your prompt…";
-  else if (data.job?.problem) note = data.job.problem;
-  else if (data.job?.stopped) note = "You stopped this reply.";
-  else if (busy) note = "This session is busy. You can send a prompt when it finishes.";
-  setText($("job"), note);
-  $("job").className = data.job?.problem && !running ? "problem" : "";
-  $("copy-note").hidden = !data.live || busy;
-  $("stop").hidden = !running;
-  if (!open.sending) $("send").disabled = busy;
-  setText($("send"), data.live ? "Send to a copy" : "Send");
-
   if (follow) scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
-  if (data.messages || !running) open.follow = false;
 }
 
 async function post(path, body) {
@@ -864,41 +851,11 @@ async function post(path, body) {
   return answer;
 }
 
-$("composer").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const current = open;
-  if ($("send").disabled) return;
-  current.sending = true;
-  $("send").disabled = true;
-  $("send-error").textContent = "";
-  try {
-    const { id } = await post("/api/send", { id: current.id, prompt: $("prompt").value, mode: $("mode").value });
-    delete drafts[current.id];
-    if (open === current) {
-      $("prompt").value = "";
-      if (id !== current.id) location.hash = id; // the copy
-      else current.follow = true;
-    }
-  } catch (problem) {
-    if (open === current) $("send-error").textContent = problem.message || "Your prompt couldn’t be sent.";
-  }
-  current.sending = false;
-  refresh();
-});
-
-$("prompt").addEventListener("input", () => { drafts[open.id] = $("prompt").value; });
-$("prompt").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) $("composer").requestSubmit();
-});
-$("stop").addEventListener("click", async () => {
-  await post("/api/stop", { id: open.id }).catch(() => {});
-  refresh();
-});
-
 // ---------- the history page ----------
 
 const RANGES = [["6h", "6 hours"], ["24h", "24 hours"], ["7d", "7 days"], ["30d", "30 days"]];
-const CHART = { w: 700, h: 118, left: 38, right: 8, top: 8, bottom: 20 };
+const CHART = { w: 700, h: 118, // the width is set to the space there is, so labels keep their size
+  left: 38, right: 8, top: 8, bottom: 20 };
 const PRESSURES = ["Normal", "High", "Critical"];
 const HEATS = ["Normal", "Warm", "Hot"];
 let histRange = "24h";
@@ -1105,13 +1062,14 @@ function episodeItem(episode) {
     const names = episode.sessions.map((s) => s.name + (s.tokens ? ` (${short(s.tokens)} tokens)` : ""));
     box.append(make("p", "meta", `Working then: ${names.join(", ")}${episode.more ? ` and ${episode.more} more` : ""}`));
   } else {
-    box.append(make("p", "meta", "No sessions were working then, so something else on your Mac was the cause."));
+    box.append(make("p", "meta", "No session was saved as working then, so it was probably something else on your Mac."));
   }
   return box;
 }
 
 function drawHistory(data) {
   hist = data;
+  CHART.w = Math.min(900, Math.max(300, $("hist-charts").clientWidth || 700));
   cursors = [];
   picks = [];
   const label = RANGES.find(([key]) => key === data.range)[1];
@@ -1140,6 +1098,12 @@ function drawHistory(data) {
   sync($("hist-episodes"), data.episodes.length ? data.episodes : [{ none: true }], (e) => (e.none ? "none" : e.start), (e) => (
     e.none ? make("p", "meta", data.saved ? "None in this stretch." : "") : episodeItem(e)));
 }
+
+let resizing = 0;
+addEventListener("resize", () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => { if (historyView && hist && $("hist-charts").clientWidth !== CHART.w) drawHistory(hist); }, 150);
+});
 
 async function refreshHistory() {
   if (Date.now() - histAt < 60000 && histShown.startsWith(histRange + "|")) return;
@@ -1182,7 +1146,7 @@ async function refresh() {
         usage = data.usage;
         drawSession(data);
       }
-      else setText($("job"), "This session can’t be found.");
+      else $("messages").replaceChildren(make("p", "tool-note", "This session can’t be found."));
     } else {
       const text = await load("/api/sessions");
       if (open !== current) return;
@@ -1232,10 +1196,6 @@ function route() {
   if (open) {
     $("session-head").replaceChildren();
     $("messages").replaceChildren(make("p", "tool-note", "Loading…"));
-    $("job").textContent = $("send-error").textContent = "";
-    $("prompt").value = drafts[id] ?? "";
-    $("mode").value = "manual"; // always start careful
-    $("send").disabled = true;
   }
   scrollTo({ top: away() ? 0 : listScroll, behavior: "instant" });
   refresh();

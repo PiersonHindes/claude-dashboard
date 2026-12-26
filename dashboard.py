@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""A small dashboard for Claude Code sessions: see them, read them, prompt them.
+"""A small dashboard for Claude Code sessions: see how they're doing and open them in Claude.
 
-It only answers this Mac. It never edits files under ~/.claude itself: prompts are
-handed to the official Claude Code program, which saves the conversation as usual.
+It only answers this Mac, and it only reads the files under ~/.claude.
 Start: python3 dashboard.py      Stop: Ctrl+C
 """
 import csv
@@ -16,7 +15,6 @@ import subprocess
 import sys
 import threading
 import time
-import uuid
 from collections import Counter
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -59,10 +57,7 @@ LOW_BATTERY = 20             # percent
 LOW_DISK = 25                # GB
 USAGE_EVERY = 60             # seconds between checks of your plan usage, while the page is open
 
-MAX_PROMPT = 100_000         # characters
-MAX_RUNNING = 4              # prompts being answered at the same time
-# "manual" refuses anything that would need your OK. "auto" is Claude Code's auto mode.
-PERMISSION_MODES = ("manual", "auto")
+MAX_REQUEST = 10_000         # bytes the page may send at once
 
 QUESTION_TOOLS = {"AskUserQuestion": "Asked you a question",
                   "ExitPlanMode": "Has a plan for you to approve"}
@@ -351,10 +346,10 @@ class Session:
         self.error = entry.get("isApiErrorMessage") is True
         if self.error:
             self.turn_open = False
-        # The note about running out is written by Claude Code itself, not by Claude. A short
-        # message is checked too, in case the format changes, but a long reply is just talk.
+        # The note about running out is written by Claude Code itself. Claude's own words don't count,
+        # because it may just be talking about limits.
         made_up = self.error or as_text(message.get("model")) == "<synthetic>"
-        self.paused = limit_pause(text, when) if text.strip() and (made_up or len(text.strip()) < 200) else None
+        self.paused = limit_pause(text, when) if text.strip() and made_up else None
         if self.paused:
             self.turn_open = False
         elif text.strip():            # the summary keeps Claude's last real words
@@ -378,13 +373,8 @@ class Session:
 
     def status(self, live, now):
         """Returns (group, label, reason, is_guess)."""
-        job = jobs.get(self.path.stem)
-        if job and job.running:
-            return "working", "Working", "Answering your prompt from this dashboard", False
-        if job and job.stopped and self.last_active <= job.ended:
-            return "done", "Stopped", "You stopped its last reply", False
-        if job and job.problem and self.last_active <= job.ended:
-            return "needs", "Needs you", "Your last prompt from here had a problem", False
+        if self.path.stem in replaced:
+            return "done", "Continued", "This session carries on in a newer file", False
         age = now - self.last_active
         if self.paused:
             resets = self.pause_ends()
@@ -538,7 +528,8 @@ def running_sessions():
 # ---------- finding a session in the Claude app ----------
 
 app_ids = {}                          # session id -> the id the Claude app uses for it
-app_files = {}                        # file -> (modified time, session id, was the title typed by you)
+app_files = {}                        # file -> (modified time, session id, was the title typed by you, earlier ids)
+replaced = {}                         # session id -> the newer one it carries on in
 named_by_you = set()                  # session ids
 
 
@@ -550,8 +541,10 @@ def update_app_ids():
             changed = path.stat().st_mtime
             if app_files.get(path, (None,))[0] != changed:
                 record = as_dict(json.loads(path.read_bytes()))
+                earlier = record.get("priorCliSessionIds")
                 app_files[path] = (changed, as_text(record.get("cliSessionId")),
-                                   as_text(record.get("titleSource")) not in ("", "auto", "tool"))
+                                   as_text(record.get("titleSource")) not in ("", "auto", "tool"),
+                                   [i for i in earlier if isinstance(i, str)] if isinstance(earlier, list) else [])
         except (OSError, ValueError, RecursionError):
             pass                      # being rewritten: keep what we knew before
         if path in app_files and re.fullmatch(r"local_[0-9a-f-]{36}", path.stem):
@@ -561,6 +554,11 @@ def update_app_ids():
     app_ids.update(found)
     named_by_you.clear()
     named_by_you.update(known[1] for known in app_files.values() if known[2])
+    # After a usage limit, for example, the app can carry a session on in a new file and leave the old one behind.
+    replaced.clear()
+    for known in app_files.values():
+        if known[3] and known[1] and find_session(known[1]):
+            replaced.update((old, known[1]) for old in known[3] if old != known[1] and old not in app_ids)
 
 
 class AskLog:
@@ -706,10 +704,7 @@ def add_prompted(active, now):
             typed_checked["until"] = ACTIVE_FILE.stat().st_mtime
         except OSError:
             typed_checked["until"] = now
-    def typed(session):
-        job = jobs.get(session.path.stem)     # a prompt sent from this page
-        return max(session.last_typed, job.started if job else 0)
-
+    typed = lambda session: session.last_typed
     since, latest = typed_checked["until"], max(map(typed, sessions.values()), default=0)
     if latest <= since:
         return active
@@ -764,6 +759,16 @@ sessions = {}
 scan_lock = threading.Lock()
 
 
+def carry_over(ids):
+    """A saved list with each session that moved to a newer file swapped for the newer one."""
+    moved = []
+    for i in ids:
+        i = replaced.get(i, i)
+        if i not in moved:
+            moved.append(i)
+    return moved
+
+
 def new_sessions(paths, active, now):
     """Sessions made in the last day that you haven't answered for yet."""
     try:
@@ -773,7 +778,7 @@ def new_sessions(paths, active, now):
             return []
     except (OSError, ValueError, RecursionError):
         return []
-    skip, found = set(known) | set(active), []
+    skip, found = set(known) | set(carry_over(known)) | set(active), []
     for path in paths:
         if path.stem in skip or not SESSION_ID.fullmatch(path.stem):
             continue
@@ -800,11 +805,12 @@ def scan(for_page=True):
             active = read_ids(ACTIVE_FILE)
         except (OSError, ValueError, RecursionError):
             active, readable = [], False      # never save over a list that can't be read
+        update_app_ids()
+        files = [(changed, path) for changed, path in files if path.stem not in replaced]    # the newer file is shown
         # A file is never older than its last message, so old files needn't be read at all.
         # Open sessions are read too, because one may still be waiting for you.
         keep = {path for changed, path in files if now - changed < SHOW_FOR or path.stem in live}
         hidden = len(files) - len(keep)
-        update_app_ids()
         ask_log.update()
         for old in set(sessions) - keep:
             del sessions[old]
@@ -832,7 +838,13 @@ def scan(for_page=True):
             except OSError:
                 pass
         elif readable:
-            active = add_prompted(active, now)
+            moved = carry_over(active)
+            if moved != active:
+                try:
+                    write_ids(ACTIVE_FILE, moved)
+                except OSError:
+                    pass
+            active = add_prompted(moved, now)
         if not for_page:
             return {"sessions": cards, "open": len(live)}
         return {"theme": app_theme(), "usage": current_usage(), "mac": current_mac(len(live)),
@@ -911,7 +923,14 @@ def search(query):
             live, now = running_sessions()[0], time.time()
             update_app_ids()
             ask_log.update()
+            texts = {path.stem: book for path, book in library.items()}
+            def has_all(book):
+                about = plain(" ".join([book["session"].title, book["session"].cwd, book["session"].recap, *book["texts"]])).lower()
+                return all(word in about for word in words)
             for path, book in library.items():
+                newer = texts.get(replaced.get(path.stem))
+                if newer and has_all(newer):
+                    continue          # the same session is found by its newer file
                 if not book["session"].last_active:
                     continue
                 card = book["session"].card(live.get(path.stem), now)
@@ -1411,12 +1430,10 @@ opened = {}                           # older sessions being read, so each check
 
 
 def conversation(session_id, known_size):
-    path, job = find_session(session_id), jobs.get(session_id)
-    if not path and not job:
+    path = find_session(session_id)
+    if not path:
         return None
-    answer = {"id": session_id, "theme": app_theme(), "usage": current_usage(), "job": job.describe() if job else None}
-    if not path:                      # a new copy whose file has not been written yet
-        return dict(answer, card=None, live=False, size=0, messages=[])
+    answer = {"id": session_id, "theme": app_theme(), "usage": current_usage()}
     with scan_lock:
         session = sessions.get(path) or opened.pop(path, None) or Session(path)
         if path not in sessions:
@@ -1427,13 +1444,13 @@ def conversation(session_id, known_size):
         update_app_ids()
         ask_log.update()
         live = running_sessions()[0].get(session_id)
-        answer.update(card=session.card(live, time.time()), live=bool(live), size=path.stat().st_size)
+        answer.update(card=session.card(live, time.time()), size=path.stat().st_size)
     if str(answer["size"]) != known_size:
         answer["messages"] = read_conversation(path)
     return answer
 
 
-# ---------- sending prompts ----------
+# ---------- finding Claude Code, which knows your plan usage ----------
 
 def find_claude():
     """The Claude Code program: the installed command, or the one inside the Claude app."""
@@ -1557,11 +1574,13 @@ class Activity(Session):
 
     def reset(self):
         super().reset()
-        self.typed = []               # when you wrote
+        # Each thing is kept under its own id, because a session that carries on in a new file
+        # takes its old messages along, and they mustn't be counted twice.
+        self.typed = {}               # message id -> when you wrote it
         self.replied = {}             # Claude's message id -> when it wrote text
         self.tokens_at = {}           # message id -> when its tokens were used
-        self.edits = []               # (when, file) for each file change Claude asked to make
-        self.commits, self.prs = [], []
+        self.edits = {}               # tool id -> (when, file) for each file change Claude asked to make
+        self.commits, self.prs = {}, {}
         self.asked = ""               # the last thing you wrote
         self.said = ""                # the last thing Claude wrote, not counting a note that usage ran out
 
@@ -1572,7 +1591,7 @@ class Activity(Session):
         if entry.get("isSidechain") is True or not when:
             return
         if self.last_typed > typed or (self.begun and not begun):
-            self.typed.append(when)
+            self.typed[as_text(entry.get("uuid")) or str(when)] = when
             if self.last_message and self.last_message["who"] == "You":
                 self.asked = self.last_message["text"]
         if kind != "assistant":
@@ -1589,24 +1608,35 @@ class Activity(Session):
             if block.get("type") != "tool_use":
                 continue
             name, given = as_text(block.get("name")).split("__")[-1], as_dict(block.get("input"))
+            tool_id = as_text(block.get("id")) or f"{key} {len(self.edits)} {len(self.commits)}"
             if name in EDIT_TOOLS:
                 file = as_text(given.get("file_path") or given.get("notebook_path"))
                 if file:
-                    self.edits.append((when, file))
+                    self.edits[tool_id] = (when, file)
             elif name == "Bash":
                 command = as_text(given.get("command"))
                 if re.search(r"\bgit\b[^\n|;&]*\bcommit\b", command):
-                    self.commits.append(when)
+                    self.commits[tool_id] = when
                 if re.search(r"\bgh\s+pr\s+create\b", command):
-                    self.prs.append(when)
+                    self.prs[tool_id] = when
 
-    def counts(self, start, end):
-        inside = lambda when: start <= when < end
-        return {"typed": sum(map(inside, self.typed)),
-                "replies": sum(map(inside, self.replied.values())),
-                "tokens": sum(sum(self.usage[k]) for k, when in self.tokens_at.items() if inside(when) and k in self.usage),
-                "files": {file for when, file in self.edits if inside(when)},
-                "commits": sum(map(inside, self.commits)), "prs": sum(map(inside, self.prs))}
+
+def count_window(parts, start, end, counted):
+    """What happened from start to end in one session, which may be spread over several files."""
+    def fresh(kind, when_of=lambda value: value):
+        found = {}
+        for part in parts:
+            for key, value in getattr(part, kind).items():
+                if start <= when_of(value) < end and (kind, key) not in counted:
+                    counted.add((kind, key))
+                    found[key] = value
+        return found
+
+    used = {key: sum(part.usage[key]) for part in parts for key in part.tokens_at if key in part.usage}
+    return {"typed": len(fresh("typed")), "replies": len(fresh("replied")),
+            "tokens": sum(used.get(key, 0) for key in fresh("tokens_at")),
+            "files": {file for _, file in fresh("edits", lambda value: value[0]).values()},
+            "commits": len(fresh("commits")), "prs": len(fresh("prs"))}
 
 
 def window_span(name):
@@ -1645,20 +1675,30 @@ def usage_window(request):
             live = running_sessions()[0]
             update_app_ids()
             ask_log.update()
-            done, paused, files = [], [], set()
+            done, paused, files, counted = [], [], set(), set()
+            ids = {path.stem for path in activities}
+            groups = {}               # each session with the older files it came from
             for path, activity in activities.items():
+                newest = replaced.get(path.stem)
+                groups.setdefault(newest if newest in ids else path.stem, []).append(activity)
+            # Oldest first, so what a copy brought along counts for the session it came from.
+            began = lambda item: min(min(part.typed.values(), default=now) for part in item[1])
+            outside_app = lambda item: item[0] not in app_ids
+            for session_id, parts in sorted(groups.items(), key=lambda item: (outside_app(item), began(item))):
+                activity = next(part for part in parts if part.path.stem == session_id)
+                path = activity.path
                 if not activity.last_active:
                     continue
-                counts = activity.counts(start, end)
+                counts = count_window(parts, start, end, counted)
                 busy = counts["typed"] or counts["replies"] or counts["files"] or counts["tokens"]
                 card = activity.card(live.get(path.stem), now) if busy or activity.paused else None
                 if busy:
                     files |= counts["files"]
-                    done.append(dict(counts, files=len(counts["files"]), id=card["id"], name=card["name"],
+                    done.append(dict(counts, files=len(counts["files"]), id=card["id"], inApp=card["inApp"], name=card["name"],
                                      title=card["title"], project=card["project"], label=card["label"],
                                      group=card["group"], summary=brief(activity.recap or tidy(activity.said))))
                 if card and card["group"] == "paused":
-                    paused.append({"id": card["id"], "name": card["name"], "title": card["title"],
+                    paused.append({"id": card["id"], "inApp": card["inApp"], "name": card["name"], "title": card["title"],
                                    "project": card["project"], "reason": card["reason"], "resets": card["resets"],
                                    "asked": tidy(activity.asked, 200)})
     done.sort(key=lambda d: (-d["tokens"], -d["replies"]))
@@ -1850,113 +1890,7 @@ def current_mac(open_sessions):
 
 
 class Refused(Exception):
-    """A prompt that can't be sent, with a reason to show on the page."""
-
-
-class Job:
-    """One prompt being answered by Claude Code in the background."""
-
-    def __init__(self, command, folder, prompt, session_id, original):
-        self.session_id = session_id
-        self.original = original      # the session this one is a copy of, or ""
-        self.started, self.unsent = time.time(), False
-        self.prompt, self.running, self.stopped = prompt, True, False
-        self.problem, self.ended = "", 0
-        self.process = subprocess.Popen(command, cwd=folder, env=clean_env(), text=True, encoding="utf-8",
-                                        errors="replace", stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        threading.Thread(target=self.wait, daemon=True).start()
-
-    def wait(self):
-        output, errors = "", ""
-        try:
-            output, errors = self.process.communicate(self.prompt)
-            result = as_dict(json.loads(output))
-            if result.get("is_error"):
-                self.problem = as_text(result.get("result")) or "Claude Code reported an error."
-            denied = {as_text(as_dict(d).get("tool_name")) for d in result.get("permission_denials") or []}
-            if denied:
-                self.problem = ("Claude wasn’t allowed to use: " + ", ".join(sorted(denied))
-                                + ". Allow it with the Automatic setting, or do this step in the Claude app.")
-        except (OSError, ValueError, TypeError):
-            self.problem = tidy(errors, 400) or "Claude Code stopped without answering."
-        if self.stopped:
-            self.problem = ""
-        try:
-            self.unsent = not self.was_saved()
-        finally:
-            self.ended = time.time()
-            self.running = False
-
-    def was_saved(self):
-        """Did your message make it into the conversation?"""
-        path = find_session(self.session_id)
-        try:
-            return bool(path) and any(m["who"] in ("you", "other") and (m["time"] or 0) >= self.started - 1
-                                      for m in read_conversation(path))
-        except OSError:
-            return False
-
-    def stop(self):
-        self.stopped = True
-        if self.process.poll() is None:
-            self.process.terminate()
-
-    def describe(self):
-        return {"running": self.running, "stopped": self.stopped, "problem": self.problem,
-                "started": self.started, "unsent": self.prompt if self.unsent else ""}
-
-
-jobs = {}                             # session id -> its latest Job
-send_lock = threading.Lock()
-
-
-def send_prompt(request):
-    session_id, prompt, mode = (as_text(request.get(k)) for k in ("id", "prompt", "mode"))
-    if not prompt.strip():
-        raise Refused("Write a message first.")
-    if len(prompt) > MAX_PROMPT:
-        raise Refused("That message is too long.")
-    if mode not in PERMISSION_MODES:
-        raise Refused("Unknown permission setting.")
-    with send_lock:
-        path, last = find_session(session_id), jobs.get(session_id)
-        if not path and last and last.original and not last.running:
-            session_id = last.original    # that copy never got made, so try again from the original
-            path = find_session(session_id)
-        if not path:
-            raise Refused("That session can’t be found.")
-        if jobs.get(session_id) and jobs[session_id].running:
-            raise Refused("Claude is still answering your last prompt.")
-        if sum(job.running for job in jobs.values()) >= MAX_RUNNING:
-            raise Refused("Several prompts are already running. Wait for one to finish.")
-        running, sure = running_sessions()
-        live = running.get(session_id)
-        if not live and not sure:
-            raise Refused("Couldn’t check whether this session is open in the Claude app. Try again in a moment.")
-        if live and live.get("status") != "idle":
-            raise Refused("This session is busy in the Claude app. Wait for it to finish.")
-        session = Session(path)
-        session.update()
-        if not os.path.isdir(session.cwd):
-            raise Refused("This session’s folder no longer exists.")
-        claude = find_claude()
-        if not claude:
-            raise Refused("Claude Code wasn’t found on this Mac.")
-        command = [claude, "-p", "--output-format", "json", "--permission-mode", mode, "--resume", session_id]
-        if session.model:
-            command += ["--model", session.model]
-        original = ""
-        if live:
-            # Two programs writing one conversation could tangle it, so continue in a copy.
-            title = tidy(session.title, 100) or session.first_prompt or "Session"
-            original, session_id = session_id, str(uuid.uuid4())
-            command += ["--fork-session", "--session-id", session_id, "--name=" + title + " (copy)"]
-        try:
-            jobs[session_id] = Job(command, session.cwd, prompt, session_id, original)
-        except OSError:
-            raise Refused("Claude Code couldn’t be started.")
-        return {"id": session_id}
+    """Something that can't be done, with a reason to show on the page."""
 
 
 def open_in_app(request):
@@ -1971,13 +1905,6 @@ def open_in_app(request):
                        check=True, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         raise Refused("The Claude app couldn’t be opened.")
-    return {}
-
-
-def stop_prompt(request):
-    job = jobs.get(as_text(request.get("id")))
-    if job:
-        job.stop()
     return {}
 
 
@@ -2011,21 +1938,21 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(code, "application/json", json.dumps(data).encode())
 
     def do_POST(self):
-        # Prompts can make Claude act on this Mac, so accept them only from our own page.
+        # These change your lists or open things on this Mac, so accept them only from our own page.
         # Browsers always say which site a POST came from, and sites can't fake it.
         self.close_connection = True
         if (not self.is_allowed()
                 or self.headers.get_all("Origin") != ["http://" + self.headers["Host"]]
                 or self.headers.get("Content-Type") != "application/json"):
             return self.reply(403, "text/plain", b"Forbidden")
-        action = {"/api/send": send_prompt, "/api/stop": stop_prompt, "/api/open": open_in_app,
+        action = {"/api/open": open_in_app,
                   "/api/active": move_active, "/api/known": dismiss_new, "/api/history": open_history}.get(self.path)
         if not action:
             return self.reply(404, "text/plain", b"Not found")
         try:
             size = int(self.headers.get("Content-Length", ""))
-            if not 0 < size <= MAX_PROMPT * 6 + 1000:
-                raise Refused("That message is too long.")
+            if not 0 < size <= MAX_REQUEST:
+                raise Refused("That request is too long.")
             request = json.loads(self.rfile.read(size))
             return self.reply_json(200, action(as_dict(request)))
         except Refused as reason:
@@ -2093,19 +2020,10 @@ class Server(ThreadingHTTPServer):
         pass                          # a browser tab closing mid-request is not a problem
 
 
-def end_jobs():
-    """Don't leave Claude running unseen."""
+def stop_checks():
+    """Don't leave a usage check running."""
     for process in list(usage_checks):
         process.terminate()
-    active = [job for job in list(jobs.values()) if job.running]
-    for job in active:
-        job.stop()
-    deadline = time.time() + 5
-    for job in active:
-        try:
-            job.process.wait(max(0, deadline - time.time()))
-        except subprocess.TimeoutExpired:
-            job.process.kill()
 
 
 def interrupt(*_):
@@ -2131,7 +2049,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        end_jobs()
+        stop_checks()
     try:
         print("\nStopped.", flush=True)
     except OSError:
