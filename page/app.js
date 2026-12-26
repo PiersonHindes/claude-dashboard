@@ -135,13 +135,12 @@ const SHORT = { Processor: "CPU", "Disk space": "Disk" };
 // The small version: a label with a coloured bar under it.
 function macBar(item) {
   const box = make("span", `stat ${item.level}`);
-  const isTemp = item.name === "Temp";
   const track = make("span", "track");
   const fill = make("span");
   fill.style.width = `${item.fill}%`;
   track.append(fill);
-  if (isTemp) box.classList.add("slider"); // a knob on the end of the bar
-  box.append(isTemp ? `Temp ${item.value.replace(/[CF]$/, "")}` : SHORT[item.name] ?? item.name, track);
+  if (item.name === "Temp") box.classList.add("slider"); // a knob on the end of the bar
+  box.append(SHORT[item.name] ?? item.name, track);
   box.title = `${item.name}: ${[item.value, item.detail].filter(Boolean).join(", ")}\nClick for details`;
   return box;
 }
@@ -153,8 +152,13 @@ function showMac(all) {
   $("mac-bars").setAttribute("aria-expanded", all);
   try { localStorage.setItem("mac", all ? "all" : "bars"); } catch { /* not allowed to save: fine */ }
 }
-$("mac-bars").addEventListener("click", () => { showMac(true); $("mac-less").focus({ preventScroll: true }); });
-$("mac-less").addEventListener("click", () => { showMac(false); $("mac-bars").focus({ preventScroll: true }); });
+// Click the bars for the boxes, and the boxes for the bars.
+for (const [from, to] of [["mac-bars", "mac-more"], ["mac-more", "mac-bars"]]) {
+  $(from).addEventListener("click", (event) => {
+    showMac(from === "mac-bars");
+    if (!event.detail) $(to).focus({ preventScroll: true }); // pressed with the keyboard: stay on the same spot
+  });
+}
 try { showMac(localStorage.getItem("mac") === "all"); } catch { showMac(false); }
 
 function macTile(item) {

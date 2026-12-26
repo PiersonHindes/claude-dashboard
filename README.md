@@ -51,7 +51,7 @@ All of this comes from what the session files already say. Nothing is sent to Cl
 ## Your Mac
 
 The small colored bars under your usage show how your Mac is coping. Fuller means more in use, except Battery, which shows the charge left.
-Rest your mouse on one for its numbers, or click the bars to see everything. **Show less** shrinks them again, and the page remembers your choice.
+Rest your mouse on one for its numbers, or click the bars to see everything. Click anywhere in the boxes to shrink them again, and the page remembers your choice.
 
 - **Memory**: memory pressure, the one to watch. High or Critical means the Mac is running out of memory and will slow down.
 - **Processor**: how busy it is, and which app is using it most.
