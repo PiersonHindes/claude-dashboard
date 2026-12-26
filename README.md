@@ -53,7 +53,7 @@ and the color follows how much you've used: blue is fine, orange is getting clos
 
 ## Period history
 
-Press **Period history** at the bottom of the page to see, for the current 5 hours or the current week:
+Press **Period history** under your sessions to see, for the current 5 hours or the current week:
 
 - each session you worked in, with how many messages you sent, Claude's replies, tokens, files Claude edited and commits it made
 - Claude's last words in each one, or its recap if it wrote one
@@ -95,7 +95,7 @@ It's read every few seconds while the page is open, once a minute otherwise, and
 ## Saved history
 
 While the dashboard runs, it saves what it measures, even with the page closed.
-Press **History** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
+Press **History** under your sessions to see it as graphs (more below). The files themselves are in the `history` folder here,
 and a double-click opens them in Numbers. There's one of each per month:
 
 - **mac**: memory, processor, Claude's memory, chip temperature, battery and disk space, once a minute
@@ -135,7 +135,7 @@ Every page has a **Back to sessions** button that stays at the top while you scr
 
 ## Daily recap
 
-**Daily recap**, at the bottom of the page, lists what each session got done on a day, for today and the six days before.
+**Daily recap**, a button under your sessions, lists what each session got done on a day, for today and the six days before.
 It uses what Claude already wrote, so it uses none of your limit. A day runs from 5 AM to 5 AM, so a late night stays together.
 
 ## Notes
@@ -182,7 +182,7 @@ Your Mac shows a notification when a session needs you: a question, a request fo
 Click it to open that session. You get one per request, and the page can be closed, as long as the dashboard is running.
 Best guesses have to last about 10 seconds first.
 The first time, macOS asks whether to allow them. To change that later: System Settings > Notifications > Claude Dashboard.
-To turn them off, use the **Mac notifications** switch at the bottom of the page. The page still shows what needs you.
+To turn them off, use the **Mac notifications** switch under your sessions. The page still shows what needs you.
 The Claude app has its own notifications too, which the switch doesn't change, so you may see two for one request while Claude is in the background.
 
 ## The Active section
@@ -197,9 +197,17 @@ Dragging changes the order among sessions with the same status.
 The dots: orange needs you, blue is working, a dark blue pause sign is a usage pause, green is finished (in Active only),
 gray is finished, stopped or idle.
 
+## Project mode
+
+Press the folder button at the top to put sessions that work in the same project folder together in one box. Press it again to go back.
+
+- The box says how many of its sessions need you, are working and so on. It turns orange when one needs you, and that session moves to the top of it.
+- A project with one session looks the same as always, and a brand new session stays on its own until you answer it.
+- The box is in Active if any of its sessions is. Use **⋯** to move a session that's in a box; the others can still be dragged.
+
 ## The Inactive section
 
-**Inactive** holds sessions that aren't doing anything, so the list stays short. It shows only:
+**Inactive** sits at the very bottom, under the buttons for the other pages. It holds sessions that aren't doing anything, so the list stays short. It shows only:
 
 - ones you opened or used in the last hour
 - ones you put there yourself, which stay until you move them. If one needs you for something new, it moves to **Needs you** by itself

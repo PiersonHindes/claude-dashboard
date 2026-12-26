@@ -204,7 +204,7 @@ $("notify").addEventListener("click", async () => {
 
 function drawMac(mac) {
   // A warning takes up room, so hold on to what you're looking at when one comes or goes.
-  keepPlace("main:not([hidden]) .card", () => {
+  keepPlace(":is(main, #below):not([hidden]) .card", () => {
     $("mac").hidden = !mac.tiles.length;
     sync($("mac-warnings"), mac.warnings, (warning) => warning.kind, macWarning);
     sync($("mac-bars"), mac.tiles, (item) => item.name, macBar);
@@ -732,7 +732,8 @@ const sections = GROUPS.map(([key, title, empty]) => {
   section.hidden = key !== "active";
   return { key, count, none, list, section };
 });
-$("groups").append(...sections.map((s) => s.section));
+// Inactive comes last, under the buttons for the other pages.
+for (const { key, section } of sections) $(key === "inactive" ? "below" : "groups").append(section);
 
 // Redrawing a card restarts its dot, so give every dot the same starting point to blink in step.
 function blinkTogether() {
@@ -751,32 +752,104 @@ function glide(list, before) {
   }
 }
 
+// ---------- project mode: the sessions of one project share a box ----------
+
+let byProject = false;
+try { byProject = localStorage.getItem("projects") === "on"; } catch { /* fine */ }
+$("projects").setAttribute("aria-pressed", byProject);
+$("projects").addEventListener("click", () => {
+  byProject = !byProject;
+  $("projects").setAttribute("aria-pressed", byProject);
+  try { localStorage.setItem("projects", byProject ? "on" : ""); } catch { /* fine */ }
+  if (lastList) drawList(JSON.parse(lastList));
+});
+
+// A worktree is a second copy of a project, so it counts as that project.
+const projectOf = (s) => s.folder.replace(/\/\.claude\/worktrees\/.*/, "");
+// Where a project's box goes: with Active if any of its sessions is there, and so on down.
+const BOX_ORDER = ["active", "needs", "working", "paused", "inactive"];
+
+// What to list: a session on its own, or a box for a project with more than one.
+function inBoxes(all, activeIds) {
+  const spot = (s) => (activeIds.includes(s.id) ? activeIds.indexOf(s.id) : Infinity);
+  const projects = Map.groupBy(all.filter((s) => s.section !== "new" && projectOf(s)), projectOf);
+  const boxes = new Map();
+  for (const [folder, sessions] of projects) {
+    if (sessions.length < 2) continue;
+    const rank = (s) => (s.section === "inactive" ? 9 : RANK[s.group]);
+    // By id last, because sorting busy ones by time would make them swap places at every refresh.
+    sessions.sort((a, b) => rank(a) - rank(b) || (spot(a) < spot(b) ? -1 : spot(a) > spot(b) ? 1 : a.id.localeCompare(b.id)));
+    boxes.set(folder, {
+      id: `project ${folder}`, folder, name: folder.split("/").pop(), sessions,
+      section: BOX_ORDER.find((key) => sessions.some((s) => s.section === key)),
+      group: sessions[0].group, // the most pressing one comes first
+      first: sessions.reduce((a, b) => (spot(b) < spot(a) ? b : a)).id,
+    });
+  }
+  const done = new Set();
+  return all.flatMap((s) => {
+    const box = s.section !== "new" && boxes.get(projectOf(s));
+    if (!box) return [s];
+    if (done.has(box)) return [];
+    done.add(box);
+    return [box];
+  });
+}
+
+function projectBox({ name, folder }) {
+  const box = make("div", "project");
+  box.setAttribute("role", "group");
+  box.setAttribute("aria-label", name);
+  const head = make("div", "project-head");
+  head.title = folder;
+  head.append(make("strong", "", name), make("span", "meta"));
+  box.append(head, make("div", "project-list"));
+  return box;
+}
+
+// Fills in a project's box. The box itself stays, so its cards update one by one like the others.
+function fillBox(node, box) {
+  const labels = new Map();
+  for (const s of box.sessions) labels.set(s.label, (labels.get(s.label) ?? 0) + 1);
+  setText(node.querySelector(".project-head .meta"), [...labels].map(([label, n]) => `${n} ${label.toLowerCase()}`).join(" · "));
+  node.classList.toggle("needs", box.sessions.some((s) => s.group === "needs" && !s.quiet));
+  node.dataset.status = box.group;
+  node.dataset.first = box.first;
+  const list = node.querySelector(".project-list");
+  sync(list, box.sessions, (s) => s.id, card);
+  for (const child of list.children) child.dataset.spot = `${box.section} ${box.group} ${child.dataset.status}`;
+}
+
 function drawList(data) {
   // Each session is shown once: in Active, in New, or else by its status.
   const place = (s) => (data.active.includes(s.id) ? "active" : data.new.includes(s.id) ? "new"
     : s.group === "needs" && !s.quiet ? "needs" : s.place === "inactive" || s.group === "done" ? "inactive" : s.group);
   const all = data.sessions.map((s) => ({ ...s, section: place(s), open: s.id === data.focused }));
+  const items = byProject ? inBoxes(all, data.active) : all;
+  const activeSpot = (s) => data.active.indexOf(s.first ?? s.id);
   const activeList = sections.find((s) => s.key === "active").list;
   const before = new Map([...activeList.children].map((node) => [node.dataset.key, node.getBoundingClientRect().top]));
   const order = () => [...activeList.children].map((node) => node.dataset.key).filter((key) => before.has(key)).join();
   const oldOrder = order();
-  keepPlace("#groups .card", () => {
+  keepPlace(".groups .card", () => {
     for (const { key, count, none, list, section } of sections) {
-      const found = all.filter((s) => s.section === key);
+      const found = items.filter((s) => s.section === key);
       if (key === "active") {
-        found.sort((a, b) => RANK[a.group] - RANK[b.group] || data.active.indexOf(a.id) - data.active.indexOf(b.id));
+        found.sort((a, b) => RANK[a.group] - RANK[b.group] || activeSpot(a) - activeSpot(b));
       }
       // Busy sessions would swap places at every refresh if sorted by time.
       if (key === "working") found.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
       if (key !== "active") section.hidden = !found.length; // Active stays, so you can drag into it
       setText(count, String(found.length));
       none.hidden = found.length > 0;
-      sync(list, found, (s) => s.id, card);
+      // Only a box's name counts as its data here. What's in it is filled in below.
+      sync(list, found.map((s) => (s.sessions ? { id: s.id, name: s.name, folder: s.folder, box: true } : s)), (s) => s.id,
+        (s) => (s.box ? projectBox(s) : card(s)));
+      found.forEach((s, i) => { if (s.sessions) fillBox(list.children[i], s); });
     }
   });
   if (order() !== oldOrder) glide(activeList, before);
   blinkTogether();
-  setText($("hidden"), data.hidden ? `${plural(data.hidden, "older or archived session")} ${data.hidden === 1 ? "isn’t" : "aren’t"} listed. Search to find ${data.hidden === 1 ? "it" : "them"}.` : "");
   const waiting = data.sessions.filter((s) => s.group === "needs").length;
   document.title = waiting ? `(${waiting}) Claude dashboard` : "Claude dashboard";
 }
@@ -828,8 +901,7 @@ $("history").addEventListener("click", async () => {
 function showSearch() {
   const searching = Boolean(searchText());
   $("results").hidden = away() || !searching;
-  $("groups").hidden = away() || searching;
-  $("hidden").hidden = searching;
+  $("groups").hidden = $("below").hidden = away() || searching;
 }
 
 async function search() {
@@ -878,7 +950,7 @@ $("search").addEventListener("input", () => {
 
 const DRAG_AFTER = 8; // pixels, so a hand that slips a little still counts as a click
 const activeArea = sections.find((s) => s.key === "active").section;
-const cardFor = (id) => document.querySelector(`${searchText() ? "#found-list" : "#groups"} .card[data-key="${id}"]`);
+const cardFor = (id) => document.querySelector(`${searchText() ? "#found-list" : ".groups"} .card[data-key="${id}"]`);
 const inactiveArea = sections.find((s) => s.key === "inactive").section;
 let press = null; // the card under the mouse button: { box, x, y, scroll, dragging }
 let held = false; // swapping a card mid-click would lose the click, so refreshes wait
@@ -916,7 +988,7 @@ function dropPlace() {
   }
   // Priority comes first, so a card can only be placed among those with the same status.
   const rank = (node) => RANK[node.dataset.status];
-  const others = [...activeArea.querySelectorAll(".card")].filter((node) => node !== press.box);
+  const others = [...activeArea.querySelectorAll(".card, .project")].filter((node) => !node.closest(".project-list")).filter((node) => node !== press.box);
   const before = others.find((node) => {
     const box = node.getBoundingClientRect();
     return rank(node) === rank(press.box) && pointer.y < box.top + box.height / 2;
@@ -958,7 +1030,7 @@ async function endPress(drop) {
   clearMarks();
   document.body.classList.remove("dragging");
   blockClick = true;
-  if (place) await moveCard(ended.box.dataset.key, place.active, place.before?.dataset.key);
+  if (place) await moveCard(ended.box.dataset.key, place.active, place.before?.dataset.first ?? place.before?.dataset.key);
   ended.box.classList.remove("lifted");
   ended.box.style.transform = "";
 }
@@ -976,8 +1048,9 @@ document.addEventListener("pointerdown", (event) => {
     blockClick = true; // a click away only closes the menu, and doesn't open what's under it
     return;
   }
-  const box = event.target.closest?.("#groups .card"); // search results stay put
+  const box = event.target.closest?.(".groups .card"); // search results stay put
   if (!box || event.button || event.pointerType === "touch" || event.target.closest("button")) return;
+  if (box.closest(".project-list")) return; // these stay with their project; the three dots move them
   press = { box, x: event.clientX, y: event.clientY, scroll: scrollY, dragging: 0 };
 }, true);
 document.addEventListener("pointermove", (event) => {
@@ -1600,7 +1673,7 @@ function route() {
   historyView = id === "history";
   recapView = id === "recap";
   periodView = id === "period";
-  $("footer").hidden = $("mac-box").hidden = $("find").hidden = away();
+  $("footer").hidden = $("mac-box").hidden = $("find").hidden = $("projects").hidden = away();
   $("search-box").hidden = away() || !searchShown();
   showSearch();
   $("session").hidden = !open;

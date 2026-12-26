@@ -12,6 +12,9 @@
   <h1><a href="#">Claude dashboard</a>
     <span id="pulled" role="status" hidden><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5"/></svg><span class="sr-only">Refreshed</span></span>
   </h1>
+  <button type="button" id="projects" aria-label="Group sessions by project" title="Group sessions by project" aria-pressed="false">
+    <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12.5v-9h4l1.5 2H14v7z"/></svg>
+  </button>
   <button type="button" id="find" aria-label="Search all sessions" title="Search all sessions" aria-expanded="false" aria-controls="search-box">
     <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
   </button>
@@ -39,7 +42,7 @@
     </div>
   </div>
 </header>
-<main id="groups"></main>
+<main id="groups" class="groups"></main>
 <main id="results" hidden>
   <p id="found" role="status"></p>
   <div id="found-list"></div>
@@ -95,12 +98,11 @@
   <div id="messages"></div>
 </main>
 <footer id="footer">
-  <p>Updates every few seconds. Rest the mouse on a status to see the reason for it. “Best guess” means it was worked out from recent activity, so it can be wrong.</p>
-  <p id="hidden"></p>
   <nav id="links" aria-label="More pages"><a href="#recap">Daily recap</a><a href="#history">History</a><a href="#period">Period history</a></nav>
   <button type="button" id="notify" role="switch" aria-checked="true" title="A Mac notification when a session needs you">Mac notifications</button>
   <p id="notify-problem" role="alert"></p>
 </footer>
+<div id="below" class="groups"></div>
 <div id="menu" role="menu" aria-label="Session" hidden></div>
 <dialog id="note-dialog" aria-labelledby="note-title">
   <form id="note-form">
