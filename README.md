@@ -56,18 +56,22 @@ Rest your mouse on one for its numbers, or click the bars to see everything. **S
 - **Memory**: memory pressure, the one to watch. High or Critical means the Mac is running out of memory and will slow down.
 - **Processor**: how busy it is, and which app is using it most.
 - **Claude**: roughly how much memory the Claude app and all your open sessions use together.
-- **Heat**, **Battery** and **Disk space**.
+- **Temp**: the hottest spot in your Mac's chip, evened out over about 10 seconds. The knob slides along as it warms up,
+  from 86°F (30°C) at the left to 230°F (110°C) at the right. It's in °F or °C, whichever your Mac uses.
+- **Battery** and **Disk space**.
 
-Green is fine, orange is worth watching, red is bad:
+Green is fine, yellow is getting up there, orange is worth watching, red is bad:
 
-| | Orange | Red |
-|---|---|---|
-| Memory pressure | High | Critical |
-| Processor | 70% | 90% |
-| Claude's share of memory | 40% | 60% |
-| Heat | Warm | Hot |
-| Battery, unplugged | 40% | 20% |
-| Disk space left | under 100 GB | under 25 GB |
+| | Yellow | Orange | Red |
+|---|---|---|---|
+| Memory | 90% full | High pressure | Critical pressure |
+| Processor | 50% | 70% | 90% |
+| Claude's share of memory | 30% | 40% | 60% |
+| Temp | 176°F (80°C) | 194°F (90°C) | 212°F (100°C), or the Mac is slowing itself down |
+| Battery, unplugged | 50% | 30% | 20% |
+| Disk space left | under 100 GB | under 50 GB | under 25 GB |
+
+To change the temperature points, edit `TEMP_POINTS` near the top of `dashboard.py`.
 
 One message for each problem appears if memory runs short, the Mac gets hot, the battery drops to 20% or less than 25 GB of disk is left.
 It has to last 10 seconds first, so quick spikes don't set it off.
@@ -79,7 +83,7 @@ While the dashboard runs, it saves what it measures, even with the page closed.
 Press **Open history** at the bottom of the page to see it as graphs (more below). The files themselves are in the `history` folder here,
 and a double-click opens them in Numbers. There's one of each per month:
 
-- **mac**: memory, processor, Claude's memory, heat, battery and disk space, once a minute
+- **mac**: memory, processor, Claude's memory, chip temperature, battery and disk space, once a minute
 - **usage**: your 5-hour and weekly limits, each time they change
 - **sessions**: each session's name, status and tokens, when the status changes and every 10 minutes while tokens go up
 

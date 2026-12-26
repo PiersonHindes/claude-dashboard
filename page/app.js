@@ -135,11 +135,13 @@ const SHORT = { Processor: "CPU", "Disk space": "Disk" };
 // The small version: a label with a coloured bar under it.
 function macBar(item) {
   const box = make("span", `stat ${item.level}`);
+  const isTemp = item.name === "Temp";
   const track = make("span", "track");
   const fill = make("span");
   fill.style.width = `${item.fill}%`;
   track.append(fill);
-  box.append(SHORT[item.name] ?? item.name, track);
+  if (isTemp) box.classList.add("slider"); // a knob on the end of the bar
+  box.append(isTemp ? `Temp ${item.value.replace(/[CF]$/, "")}` : SHORT[item.name] ?? item.name, track);
   box.title = `${item.name}: ${[item.value, item.detail].filter(Boolean).join(", ")}\nClick for details`;
   return box;
 }
@@ -1010,7 +1012,7 @@ function pointAt(t) {
   if (point.cpu != null) facts.push(`Processor ${Math.round(point.cpu)}%` + (point.busy ? `, mostly ${point.busy}` : ""));
   if (point.big) facts.push(`Most memory: ${point.big}`);
   if (point.claude != null) facts.push(`Claude ${point.claude} GB`);
-  if (point.heat) facts.push(`Heat ${HEATS[point.heat]}`);
+  if (point.heat) facts.push(`Temp ${HEATS[point.heat]}`);
   let text = `${atTime(point.t)}${hist.step > 60 ? ` (busiest moment of ${Math.round(hist.step / 60)} min)` : ""}: ${facts.join(" · ") || "no Mac reading"}`;
   if (point.working) text += `\nWorking: ${point.names.join(", ")}${point.working > point.names.length ? ` and ${point.working - point.names.length} more` : ""}`;
   setText($("hist-detail"), text);
