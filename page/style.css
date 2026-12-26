@@ -184,7 +184,12 @@ button { cursor: pointer; }
 .below > .quiet { margin-left: auto; }
 /* A square as tall as it is wide. The margins keep it from making the card taller. */
 .quiet.more { display: grid; place-items: center; aspect-ratio: 1; margin: -6px -8px -6px auto; padding: 0 8px; font-size: 18px; line-height: 1; }
-#pulled { position: fixed; z-index: 3; top: 10px; left: 50%; transform: translateX(-50%); padding: 5px 14px; border: 1px solid var(--line); border-radius: 99px; background: var(--raised); box-shadow: 0 4px 14px #0004; font-size: 12px; pointer-events: none; }
+/* The check is the green of a square's outline, because the inside's would be too dark to see.
+   Its underline color is never drawn: app.js reads it, for the part above the page. It's the inside of a square. */
+#pulled {
+  position: absolute; margin: 4px 0 0 4px; line-height: 0; color: color-mix(in srgb, var(--finished) 45%, var(--bg));
+  text-decoration-color: color-mix(in srgb, var(--finished) 12%, var(--bg));
+}
 #menu { position: fixed; z-index: 3; min-width: 130px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); box-shadow: 0 8px 24px #0005; }
 #menu button { display: block; width: 100%; padding: 6px 10px; border-radius: 6px; text-align: left; font-size: 13px; }
 #menu button:hover, #menu button:focus { background: var(--fill); outline: none; }

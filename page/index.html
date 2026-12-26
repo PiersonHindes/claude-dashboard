@@ -9,7 +9,9 @@
 </head>
 <body>
 <header>
-  <h1><a href="#">Claude dashboard</a></h1>
+  <h1><a href="#">Claude dashboard</a>
+    <span id="pulled" role="status" hidden><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5"/></svg><span class="sr-only">Refreshed</span></span>
+  </h1>
   <button type="button" id="find" aria-label="Search all sessions" title="Search all sessions" aria-expanded="false" aria-controls="search-box">
     <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
   </button>
@@ -99,7 +101,6 @@
   <button type="button" id="notify" role="switch" aria-checked="true" title="A Mac notification when a session needs you">Mac notifications</button>
   <p id="notify-problem" role="alert"></p>
 </footer>
-<p id="pulled" role="status" hidden></p>
 <div id="menu" role="menu" aria-label="Session" hidden></div>
 <dialog id="note-dialog" aria-labelledby="note-title">
   <form id="note-form">

@@ -4,7 +4,7 @@
 import AppKit
 import WebKit
 
-final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     let folder = Bundle.main.object(forInfoDictionaryKey: "DashboardFolder") as? String ?? ""
     let port = Bundle.main.object(forInfoDictionaryKey: "DashboardPort") as? String ?? "4777"
     var address: URL { URL(string: "http://127.0.0.1:\(port)/")! }
@@ -37,7 +37,9 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     // ---------- the window ----------
 
     func makeWindow() {
-        page = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let settings = WKWebViewConfiguration()
+        settings.userContentController.add(self, name: "pastTop")
+        page = WKWebView(frame: .zero, configuration: settings)
         page.navigationDelegate = self
         page.uiDelegate = self
         page.underPageBackgroundColor = .windowBackgroundColor
@@ -53,6 +55,13 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
         setOnTop(UserDefaults.standard.object(forKey: "onTop") as? Bool ?? true)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // The page says which color to show past its top: red, green and blue up to 255, or nothing for the usual one.
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        let color = (message.body as? [NSNumber] ?? []).map { CGFloat($0.doubleValue) / 255 }
+        page.underPageBackgroundColor = color.count == 3
+            ? NSColor(srgbRed: color[0], green: color[1], blue: color[2], alpha: 1) : .windowBackgroundColor
     }
 
     // On top means a chat that opens can't cover it, even when Claude is full screen.

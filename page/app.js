@@ -1551,8 +1551,23 @@ const PULL = 60; // pixels past the top that count as asking for it
 let pull = { at: 0, far: 0, ready: false };
 let pullTimer = 0;
 
+// In the dashboard's own window, the part you pull into view past the top is the green inside the Mac squares.
+// The window draws that part, so it's told the color. Past the bottom it keeps its usual one.
+let greenTop = null;
+function setGreenTop(on) {
+  if (on === greenTop) return;
+  greenTop = on;
+  const mixed = getComputedStyle($("pulled")).textDecorationColor; // "color(srgb 0.1 0.2 0.1)" or "rgb(28, 48, 31)"
+  const scale = mixed.startsWith("rgb") ? 1 : 255;
+  const color = on ? mixed.match(/[\d.]+/g).slice(0, 3).map((part) => part * scale) : [];
+  window.webkit?.messageHandlers?.pastTop?.postMessage(color);
+}
+setGreenTop(false);
+
 addEventListener("wheel", (event) => {
   const now = Date.now();
+  if (event.deltaY < 0 && scrollY < innerHeight && scrollY + innerHeight <= document.documentElement.scrollHeight) setGreenTop(true);
+  else if (event.deltaY > 0 && scrollY >= 0) setGreenTop(false);
   // Scrolling comes as a stream of events. A new swipe has to start at the top, so scrolling
   // up quickly from further down doesn't refresh when it gets there.
   if (now - pull.at > 200) pull = { far: 0, ready: scrollY <= 0 };
@@ -1568,15 +1583,14 @@ addEventListener("wheel", (event) => {
 
 async function refreshNow() {
   clearTimeout(pullTimer);
-  setText($("pulled"), "Refreshing…");
-  $("pulled").hidden = false;
+  $("pulled").hidden = true;
   try { await post("/api/refresh", {}); } catch { /* the refresh below says what's wrong */ }
   windowAt = histAt = recapAt = tokensAt = 0;
   await refresh();
-  if ($("state").className) { $("pulled").hidden = true; return; }
-  setText($("pulled"), "Refreshed");
+  if ($("state").className) return; // it says what's wrong
+  $("pulled").hidden = false;
   clearTimeout(pullTimer);
-  pullTimer = setTimeout(() => { $("pulled").hidden = true; }, 1200);
+  pullTimer = setTimeout(() => { $("pulled").hidden = true; }, 1800);
 }
 
 function route() {
